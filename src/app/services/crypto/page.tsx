@@ -53,6 +53,7 @@ export default function CryptoPage() {
   const [paypalPayout, setPaypalPayout] = useState("");
   const [walletAddr, setWalletAddr] = useState("");
   const [email, setEmail]           = useState("");
+  const [fiat, setFiat]             = useState<"XAF" | "USD">("XAF");
   const [errors, setErrors]       = useState<Record<string, string>>({});
   const [howOpen, setHowOpen]     = useState(false);
 
@@ -73,9 +74,13 @@ export default function CryptoPage() {
   const crypto   = CRYPTO_RATES.find(c => c.id === cryptoId)!;
   const networks = CRYPTO_NETWORKS[cryptoId] ?? [];
   const numAmount = parseFloat(amount) || 0;
+  const usdt = CRYPTO_RATES.find(c => c.id === "usdt");
+  const fcfaPerUsd = direction === "sell" ? (usdt?.buyRate ?? 580) : (usdt?.sellRate ?? 700);
+  const typedFcfa = fiat === "USD" ? numAmount * fcfaPerUsd : numAmount;
+  const cryptoQty = crypto.buyRate > 0 ? typedFcfa / crypto.buyRate : 0;
 
-  const fcfaReceived   = direction === "sell" ? Math.round(numAmount * crypto.buyRate)  : 0;
-  const cryptoReceived = direction === "buy"  ? numAmount / crypto.sellRate             : 0;
+  const fcfaReceived   = direction === "sell" ? Math.round(typedFcfa) : 0;
+  const cryptoReceived = direction === "buy" && crypto.sellRate > 0 ? typedFcfa / crypto.sellRate : 0;
 
   function selectCrypto(id: string) {
     setCryptoId(id);
@@ -84,27 +89,33 @@ export default function CryptoPage() {
     setErrors({});
   }
 
-  function validate() {
-    const e: Record<string, string> = {};
-    if (!amount || numAmount <= 0) e.amount = t("err.amount_required");
-    if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) e.email = t("err.email_valid");
+  function collectErrors() {
+    const errors: Record<string, string> = {};
+    if (!amount || numAmount <= 0) errors.amount = t("err.amount_required");
+    if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.email = t("err.email_valid");
     if (direction === "sell") {
-      if (txid && txid.length < 20) e.txid = t("c.txid_invalid");
-      if (!beneficiary.trim()) e.beneficiary = t("err.name_required");
+      if (txid && txid.length < 20) errors.txid = t("c.txid_invalid");
+      if (!beneficiary.trim()) errors.beneficiary = t("err.name_required");
       if (receiveMode === "paypal") {
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(paypalPayout.trim())) e.paypalPayout = "Email PayPal requis";
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(paypalPayout.trim())) errors.paypalPayout = "Email PayPal requis";
         const mpD = momoPhone.replace(/\D/g, "").replace(/^237/, "");
-        if (mpD.length < 9) e.momoPhone = t("err.phone_invalid");
+        if (mpD.length < 9) errors.momoPhone = t("err.phone_invalid");
       } else {
         const mpD = momoPhone.replace(/\D/g, "").replace(/^237/, "");
-        if (mpD.length < 9) e.momoPhone = t("err.phone_invalid");
+        if (mpD.length < 9) errors.momoPhone = t("err.phone_invalid");
       }
     } else {
-      if (!walletAddr.trim()) e.walletAddr = t("c.wallet_receive");
-      if (!momoPhone.trim()) e.momoPhone = t("err.phone_invalid");
+      if (!walletAddr.trim()) errors.walletAddr = t("err.wallet_required");
+      if (!momoPhone.trim()) errors.momoPhone = t("err.phone_invalid");
     }
-    setErrors(e);
-    return Object.keys(e).length === 0;
+    return errors;
+  }
+
+  function applyErrors() {
+    const errors = collectErrors();
+    console.log(errors);
+    setErrors(errors);
+    return errors;
   }
 
   function buildDetails() {
@@ -112,14 +123,14 @@ export default function CryptoPage() {
     const depositAddr = CRYPTO_WALLETS[cryptoId]?.[network] ?? "—";
     if (direction === "sell") {
       return [
-        `Crypto : ${crypto.name} | Réseau : ${network} | Montant : ${amount} ${crypto.unit}`,
+        `Crypto : ${crypto.name} | Réseau : ${network} | Saisi : ${numAmount.toLocaleString("fr-FR")} ${fiat === "USD" ? "USD" : "FCFA"} | Envoi : ${cryptoQty.toFixed(6)} ${crypto.unit}`,
         `Wallet Chreol Empire (${network}) : ${depositAddr}`,
         txid ? `TxID : ${txid}` : `TxID : en attente`,
         `Bénéficiaire : ${beneficiary} | ${receiveMode === "paypal" ? `PayPal ${paypalPayout}` : `${op} +237 ${momoPhone}`}`,
         `Email : ${email}`,
       ].join("\n");
     }
-    return `Crypto : ${crypto.name} | Réseau : ${network} | Je paie : ${numAmount.toLocaleString("fr-FR")} FCFA\nWallet : ${walletAddr}\nEmail : ${email}`;
+    return `Crypto : ${crypto.name} | Réseau : ${network} | Je paie : ${typedFcfa.toLocaleString("fr-FR")} FCFA (${numAmount.toLocaleString("fr-FR")} ${fiat === "USD" ? "USD" : "FCFA"})\nWallet : ${walletAddr}\nEmail : ${email}`;
   }
 
   function buildMsgPlain() {
@@ -131,7 +142,8 @@ export default function CryptoPage() {
         `📤 VENTE CRYPTO${ref ? ` — ${ref}` : ""}`,
         `Crypto : ${crypto.name} (${crypto.fullName})`,
         `Réseau : ${network}`,
-        `Montant : ${amount} ${crypto.unit}`,
+        `Montant saisi : ${numAmount.toLocaleString("fr-FR")} ${fiat === "USD" ? "USD" : "FCFA"}`,
+        `Crypto à envoyer : ${cryptoQty.toFixed(6)} ${crypto.unit}`,
         `À recevoir : ${fcfaReceived.toLocaleString("fr-FR")} FCFA`,
         ``,
         `📬 Envoyez à ce wallet (${network}) :`,
@@ -145,7 +157,7 @@ export default function CryptoPage() {
         `Email : ${email}`,
       ].join("\n");
     }
-    return `📥 ACHAT CRYPTO${ref ? ` — ${ref}` : ""}\nCrypto : ${crypto.name} (${crypto.fullName})\nRéseau : ${network}\nJe paie : ${numAmount.toLocaleString("fr-FR")} FCFA\nÀ recevoir : ${cryptoReceived.toFixed(6)} ${crypto.unit}\n\nWallet : ${walletAddr}\nEmail : ${email}`;
+    return `📥 ACHAT CRYPTO${ref ? ` — ${ref}` : ""}\nCrypto : ${crypto.name} (${crypto.fullName})\nRéseau : ${network}\nSaisi : ${numAmount.toLocaleString("fr-FR")} ${fiat === "USD" ? "USD" : "FCFA"}\nJe paie : ${typedFcfa.toLocaleString("fr-FR")} FCFA\nÀ recevoir : ${cryptoReceived.toFixed(6)} ${crypto.unit}\n\nWallet : ${walletAddr}\nEmail : ${email}`;
   }
 
   function sendNotification() {
@@ -162,13 +174,14 @@ export default function CryptoPage() {
         items: [{
           name: direction === "sell" ? `Vente ${crypto.name} (${network})` : `Achat ${crypto.name} (${network})`,
           qty: 1,
-          price: direction === "sell" ? fcfaReceived : numAmount,
+          price: direction === "sell" ? fcfaReceived : typedFcfa,
           amount: direction === "sell"
-            ? `${amount} ${crypto.unit} → ${fcfaReceived.toLocaleString("fr-FR")} FCFA`
-            : `${numAmount.toLocaleString("fr-FR")} FCFA → ${cryptoReceived.toFixed(6)} ${crypto.unit}`,
+            ? `${cryptoQty.toFixed(6)} ${crypto.unit} → ${fcfaReceived.toLocaleString("fr-FR")} FCFA`
+            : `${typedFcfa.toLocaleString("fr-FR")} FCFA → ${cryptoReceived.toFixed(6)} ${crypto.unit}`,
           details: buildDetails(),
         }],
-        total: direction === "sell" ? fcfaReceived : numAmount,
+        total: direction === "sell" ? fcfaReceived : typedFcfa,
+        currency: fiat,
         sourceUrl: window.location.href,
         cryptoWallet: direction === "sell" ? (CRYPTO_WALLETS[cryptoId]?.[network] ?? "") : walletAddr.trim(),
         cryptoNetwork: network,
@@ -176,26 +189,31 @@ export default function CryptoPage() {
     }).catch(() => {});
   }
 
-  function handleAddToCart() {
-    if (!validate()) { showToast(t("err.fix_before_cart"), "error"); return; }
+  function handleAddToCart(event?: React.FormEvent) {
+    event?.preventDefault();
+    const errors = applyErrors();
+    if (Object.keys(errors).length > 0) {
+      showToast(Object.values(errors).filter(Boolean).join(" · "), "error");
+      return;
+    }
     saveClientInfo({ email, phone: momoPhone, name: beneficiary || email.split("@")[0] });
     const op = MOMO_OPERATORS.find(o => o.id === momoOp)?.name ?? momoOp;
     addItem({
       id: makeId(`crypto-${cryptoId}`),
       cardName: direction === "sell" ? `Vente ${crypto.name} (${network})` : `Achat ${crypto.name} (${network})`,
       amount: direction === "sell"
-        ? `${amount} ${crypto.unit} → ${fcfaReceived.toLocaleString("fr-FR")} FCFA via ${op}`
-        : `${numAmount.toLocaleString("fr-FR")} FCFA → ${cryptoReceived.toFixed(6)} ${crypto.unit}`,
-      price: direction === "sell" ? fcfaReceived : numAmount,
+        ? `${cryptoQty.toFixed(6)} ${crypto.unit} → ${fcfaReceived.toLocaleString("fr-FR")} FCFA via ${op}`
+        : `${typedFcfa.toLocaleString("fr-FR")} FCFA → ${cryptoReceived.toFixed(6)} ${crypto.unit}`,
+      price: direction === "sell" ? fcfaReceived : typedFcfa,
       type: direction === "sell" ? "sell" : "buy",
       details: buildDetails(),
     });
     addEntry({
       service: `Crypto — ${direction === "sell" ? "Vente" : "Achat"} ${crypto.name}`,
       details: direction === "sell"
-        ? `${amount} ${crypto.unit} → ${fcfaReceived.toLocaleString("fr-FR")} FCFA`
-        : `${numAmount.toLocaleString("fr-FR")} FCFA → ${cryptoReceived.toFixed(6)} ${crypto.unit}`,
-      amount: direction === "sell" ? fcfaReceived : numAmount,
+        ? `${cryptoQty.toFixed(6)} ${crypto.unit} → ${fcfaReceived.toLocaleString("fr-FR")} FCFA`
+        : `${typedFcfa.toLocaleString("fr-FR")} FCFA → ${cryptoReceived.toFixed(6)} ${crypto.unit}`,
+      amount: direction === "sell" ? fcfaReceived : typedFcfa,
       currency: "FCFA",
       status: "pending",
     });
@@ -261,6 +279,7 @@ export default function CryptoPage() {
         </div>
       </div>
 
+      <form noValidate onSubmit={handleAddToCart} className="flex flex-col gap-5">
       <AnimatePresence mode="wait" initial={false}>
         <motion.div
           key={direction + cryptoId}
@@ -278,13 +297,31 @@ export default function CryptoPage() {
           </Field>
 
           {/* Amount */}
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-xs font-bold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+              {direction === "sell" ? "Montant à recevoir" : "Montant à payer"}
+            </p>
+            <div className="flex rounded-full p-0.5" style={{ background: "#1A1A1A", boxShadow: "0 0 0 1px rgba(201,168,76,0.35)" }}>
+              {(["XAF", "USD"] as const).map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => { setFiat(code); setAmount(""); setErrors((prev) => ({ ...prev, amount: "" })); }}
+                  className="rounded-full px-3 py-1 text-xs font-black transition-[background-color,color,transform] duration-150 ease-out active:scale-[0.96]"
+                  style={{ background: fiat === code ? "var(--gold)" : "transparent", color: fiat === code ? "#0A0A0A" : "#FFFFFF" }}
+                >
+                  {code === "XAF" ? "FCFA" : "USD"}
+                </button>
+              ))}
+            </div>
+          </div>
           <Field
-            label={direction === "sell" ? `${t("c.amount_sell")} (${crypto.unit})` : t("c.amount_buy")}
+            label={fiat === "USD" ? "Montant en USD" : "Montant en FCFA"}
             error={errors.amount}
           >
             <input
-              type="number" min="0"
-              placeholder={direction === "sell" ? "ex: 10" : "ex: 50 000"}
+              type="number" min="0" step="any"
+              placeholder={fiat === "USD" ? "ex: 100" : "ex: 50 000"}
               value={amount}
               onChange={e => { setAmount(e.target.value); setErrors(p => ({ ...p, amount: "" })); }}
               className={inputCls}
@@ -305,7 +342,7 @@ export default function CryptoPage() {
               </p>
               {direction === "sell" ? (
                 <>
-                  <CalcRow label={t("c.crypto_sent")} value={`${amount} ${crypto.unit}`} />
+                  <CalcRow label={t("c.crypto_sent")} value={`${cryptoQty.toFixed(6)} ${crypto.unit}`} />
                   <CalcRow label={t("common.network")} value={network} />
                   <CalcRow label={t("c.buy_rate")} value={`1 ${crypto.unit} = ${crypto.buyRate.toLocaleString("fr-FR")} FCFA`} />
                   <CalcRow label="Commission" value={t("common.commission_0")} />
@@ -313,7 +350,7 @@ export default function CryptoPage() {
                 </>
               ) : (
                 <>
-                  <CalcRow label={t("c.fcfa_to_pay")} value={`${numAmount.toLocaleString("fr-FR")} FCFA`} />
+                  <CalcRow label={t("c.fcfa_to_pay")} value={`${typedFcfa.toLocaleString("fr-FR")} FCFA`} />
                   <CalcRow label={t("common.network")} value={network} />
                   <CalcRow label={t("c.sell_rate")} value={`1 ${crypto.unit} = ${crypto.sellRate.toLocaleString("fr-FR")} FCFA`} />
                   <CalcRow label="Commission" value={t("common.commission_0")} />
@@ -461,41 +498,70 @@ export default function CryptoPage() {
 
           {/* BUY — wallet */}
           {direction === "buy" && (
-            <Field label={t("c.wallet_receive")} error={errors.walletAddr}>
-              <div className="relative">
+            <>
+              <Field label={t("c.wallet_receive")} error={errors.walletAddr}>
+                <div className="relative">
+                  <input
+                    type="text" placeholder={t("c.wallet.ph", { name: crypto.name, network })}
+                    value={walletAddr}
+                    onChange={e => { setWalletAddr(e.target.value); setErrors(p => ({ ...p, walletAddr: "" })); }}
+                    className={inputCls + " pr-12"} style={errors.walletAddr ? inputErr : inputBase}
+                    aria-invalid={Boolean(errors.walletAddr)}
+                  />
+                  {walletAddr && (
+                    <button
+                      type="button"
+                      onClick={() => navigator.clipboard.writeText(walletAddr).then(() => showToast("Adresse copiée !", "success"))}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-xs px-2 py-1 rounded-lg font-bold hover:bg-white/10 transition-colors"
+                      style={{ color: "var(--gold)" }}
+                    >
+                      📋
+                    </button>
+                  )}
+                </div>
+              </Field>
+              <Field label={t("f.phone_wa")} error={errors.momoPhone}>
                 <input
-                  type="text" placeholder={t("c.wallet.ph", { name: crypto.name, network })}
-                  value={walletAddr}
-                  onChange={e => { setWalletAddr(e.target.value); setErrors(p => ({ ...p, walletAddr: "" })); }}
-                  className={inputCls + " pr-12"} style={errors.walletAddr ? inputErr : inputBase}
+                  type="tel"
+                  inputMode="numeric"
+                  placeholder="6XXXXXXXX"
+                  value={momoPhone}
+                  maxLength={12}
+                  aria-invalid={Boolean(errors.momoPhone)}
+                  onChange={e => { setMomoPhone(e.target.value.replace(/\D/g, "")); setErrors(p => ({ ...p, momoPhone: "" })); }}
+                  className={inputCls}
+                  style={errors.momoPhone ? inputErr : inputBase}
                 />
-                {walletAddr && (
-                  <button
-                    onClick={() => navigator.clipboard.writeText(walletAddr).then(() => showToast("Adresse copiée !", "success"))}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-xs px-2 py-1 rounded-lg font-bold hover:bg-white/10 transition-colors"
-                    style={{ color: "var(--gold)" }}
-                  >
-                    📋
-                  </button>
-                )}
-              </div>
-            </Field>
+              </Field>
+            </>
           )}
         </motion.div>
       </AnimatePresence>
 
+      {Object.values(errors).some(Boolean) && (
+        <ul className="rounded-2xl px-4 py-3 text-xs font-semibold" style={{ background: "#3F1515", color: "#FCA5A5" }}>
+          {Object.entries(errors).filter(([, message]) => message).map(([key, message]) => (
+            <li key={key}>{message}</li>
+          ))}
+        </ul>
+      )}
+
       {/* Actions */}
-      <div className="flex flex-col gap-3 mt-8">
+      <div className="flex flex-col gap-3 mt-3">
         <button
-          onClick={handleAddToCart}
+          type="submit"
           className="w-full py-4 rounded-full font-black text-black text-sm transition-[opacity,transform] duration-150 ease-out hover:opacity-85 active:scale-[0.96]"
           style={{ background: "var(--gold)" }}
         >
           {t("btn.add_to_cart")}
         </button>
+      </div>
+      </form>
+
+      <div className="flex flex-col gap-3 mt-3">
         {direction === "sell" ? (
           <WAPopover
-            onBeforeOpen={() => { const ok = validate(); if (!ok) { showToast(t("err.fix"), "error"); return false; } sendNotification(); return true; }}
+            onBeforeOpen={() => { const errors = applyErrors(); if (Object.keys(errors).length > 0) { showToast(Object.values(errors).filter(Boolean).join(" · "), "error"); return false; } sendNotification(); return true; }}
             getMsg={buildMsgPlain}
             prefillPrenom={beneficiary}
             className="w-full py-3 rounded-full font-black text-white text-sm flex items-center justify-center gap-2 transition-[opacity,transform] duration-150 ease-out hover:opacity-85 active:scale-[0.96]"
@@ -506,9 +572,9 @@ export default function CryptoPage() {
           </WAPopover>
         ) : (
           <USSDOrderFlow
-            total={numAmount}
+            total={typedFcfa}
             getMsg={buildMsgPlain}
-            onBeforeOpen={() => { const ok = validate(); if (!ok) { showToast(t("err.fix"), "error"); return false; } sendNotification(); return true; }}
+            onBeforeOpen={() => { const errors = applyErrors(); if (Object.keys(errors).length > 0) { showToast(Object.values(errors).filter(Boolean).join(" · "), "error"); return false; } sendNotification(); return true; }}
             className="w-full py-3 rounded-full font-black text-white text-sm flex items-center justify-center gap-2 transition-[opacity,transform] duration-150 ease-out hover:opacity-85 active:scale-[0.96]"
             style={{ background: "#25D366" }}
           >
@@ -531,6 +597,7 @@ export default function CryptoPage() {
       {/* How it works */}
       <div className="mt-8 rounded-2xl overflow-hidden" style={{ border: "1px solid var(--border)" }}>
         <button
+          type="button"
           onClick={() => setHowOpen(p => !p)}
           className="w-full flex items-center justify-between px-5 py-4 font-bold text-sm text-white"
           style={{ background: "var(--bg-card)" }}

@@ -323,6 +323,7 @@ export const T: TranslationMap = {
   "err.email_valid":    { fr: "Adresse email valide requise", en: "Valid email address required" },
   "err.phone_invalid":  { fr: "Numéro invalide (9 chiffres)", en: "Invalid number (9 digits)" },
   "err.name_required":  { fr: "Nom requis", en: "Name required" },
+  "err.wallet_required":{ fr: "L'adresse wallet est requise", en: "Wallet address is required" },
   "toast.added_cart":   { fr: "Ajouté au panier !", en: "Added to cart!" },
   "common.faq_title":   { fr: "Questions fréquentes", en: "Frequently asked questions" },
   "common.also_like":   { fr: "Vous pourriez aussi aimer", en: "You might also like" },

@@ -297,7 +297,7 @@ export default function CouponsPage() {
             {/* Tous les opérateurs — grille 2×2 */}
             <div className="grid grid-cols-2 gap-2">
               {MOMO_OPERATORS.map(o => (
-                <button type="button" key={o.id} onClick={() => setMomoOp(o.id)}
+                <button type="button" key={o.id} onClick={() => { setMomoOp(o.id); setErrors(p => ({ ...p, momoOp: "" })); }}
                   className="flex items-center gap-2 p-2.5 rounded-xl transition-all"
                   style={{ background: momoOp === o.id ? o.color + "20" : "var(--bg-card)", border: `2px solid ${momoOp === o.id ? o.color : "var(--border)"}` }}>
                   <div className="relative w-7 h-7 rounded-lg overflow-hidden shrink-0">
@@ -307,6 +307,7 @@ export default function CouponsPage() {
                 </button>
               ))}
             </div>
+            {errors.momoOp && <p className="text-xs font-semibold" style={{ color: "#EF4444" }}>{errors.momoOp}</p>}
             {/* Numéro avec indicatif libre */}
             <div className="flex gap-2">
               <input

@@ -234,8 +234,6 @@ function TransferForm() {
   const amountNum = Number(form.amount || 0);
   const fee = computeFee(amountNum);
   const total = fee === null ? null : amountNum + (fee || 0);
-  const isValid = Object.keys(validateForm()).length === 0;
-  // country -> networks mapping (used to populate beneficiary network options)
   const networkMap: Record<string, string[]> = {
     'Cameroun': ['MTN', 'Orange', 'ExpressUnion'],
     "Côte d'Ivoire": ['Wave', 'Orange', 'MTN'],
@@ -293,6 +291,7 @@ function TransferForm() {
           {errors.paymentNetwork && (touched.paymentNetwork || submitAttempted) ? <p className="text-xs text-red-500 mt-1">{errors.paymentNetwork}</p> : null}
         </div>
         <input name="email" value={form.email} onChange={onChange} onBlur={() => onBlurField('email')} placeholder="Email (optionnel)" className={inputClass('email')} style={{ background: 'var(--bg-card)', color: 'var(--text-primary)', borderColor: 'var(--border)' }} />
+        {errors.email && (touched.email || submitAttempted) ? <p className="text-xs text-red-500 mt-1">{errors.email}</p> : null}
       </fieldset>
       {form.amount ? (
         <div className="p-3 rounded-lg" style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border)' }}>
@@ -315,7 +314,7 @@ function TransferForm() {
         <textarea name="notes" value={form.notes} onChange={onChange} placeholder="Information supplémentaire (optionnel)" className="p-3 rounded-lg bg-black text-white/90 border sm:col-span-2" />
       </fieldset>
       <div className="flex gap-3">
-        <button type="submit" className="px-4 py-3 rounded-2xl font-black bg-var text-white" disabled={!isValid || loading}>{loading ? 'Envoi…' : 'Envoyer la demande'}</button>
+        <button type="submit" className="px-4 py-3 rounded-2xl font-black bg-var text-white" disabled={loading}>{loading ? 'Envoi…' : 'Envoyer la demande'}</button>
         <button type="button" className="px-4 py-3 rounded-2xl font-black border" onClick={() => { setForm(emptyForm); showToast('Formulaire réinitialisé', 'info'); }}>Réinitialiser</button>
       </div>
     </form>

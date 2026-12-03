@@ -85,6 +85,8 @@ export interface NotifyPayload {
   /** Wallet crypto et réseau utilisés pour l'encaissement (achat) */
   cryptoWallet?: string;
   cryptoNetwork?: string;
+  /** Devise saisie par le client. Le total reste en FCFA. */
+  currency?: "XAF" | "USD";
   /** userId NextAuth (null en mode invité) */
   userId?: string | null;
 }
