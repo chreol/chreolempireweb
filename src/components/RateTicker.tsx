@@ -86,7 +86,7 @@ export default function RateTicker() {
       <div className="flex items-center gap-1.5 shrink-0 px-2 border-r" style={{ borderColor: "#C9A84C22", height: "100%" }}>
         <span className="chreol-logo-wrap w-[18px] h-[18px]">
           <span className="chreol-logo-stars" aria-hidden="true"><span>✦</span><span>✦</span></span>
-          <Image src={IMAGES.logo} alt="Chreol Empire" width={18} height={18} className="chreol-logo-spin object-contain" unoptimized />
+          <Image src={IMAGES.logo} alt="Chreol Empire" width={18} height={18} sizes="18px" className="chreol-logo-spin h-[18px] w-[18px] object-contain" />
         </span>
         <span className="text-[9px] font-black tracking-widest whitespace-nowrap" style={{ color: "var(--gold)" }}>TARIFS</span>
       </div>

@@ -175,7 +175,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                   <Link href="/" className="inline-flex items-center gap-2 mb-2">
                     <span className="chreol-logo-wrap w-9 h-9">
                       <span className="chreol-logo-stars" aria-hidden="true"><span>✦</span><span>✦</span></span>
-                      <Image src={IMAGES.logo} alt="Chreol Empire" width={36} height={36} unoptimized className="chreol-logo-spin object-contain" />
+                      <Image src={IMAGES.logo} alt="Chreol Empire" width={36} height={36} sizes="36px" className="chreol-logo-spin h-9 w-9 object-contain" />
                     </span>
                     <p className="font-black text-xl">
                       Chreol<span style={{ color: "var(--gold)" }}>Empire</span>
@@ -313,7 +313,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                   <div className="flex flex-col lg:flex-row lg:items-start gap-5">
                     <div className="flex items-start gap-3">
                       <div className="relative w-10 h-10 rounded-xl overflow-hidden shrink-0" style={{ background: "#C9A84C22" }}>
-                        <Image src={IMAGES.logo} alt="Chreol Empire" fill style={{ objectFit: "contain" }} unoptimized />
+                        <Image src={IMAGES.logo} alt="Chreol Empire" fill sizes="40px" style={{ objectFit: "contain" }} />
                       </div>
                       <div>
                         <p className="font-black text-xs" style={{ color: "var(--gold)" }}>CHREOL EMPIRE SARL</p>

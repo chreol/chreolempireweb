@@ -10,19 +10,15 @@ import { useTheme } from "@/contexts/ThemeContext";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { Lang } from "@/lib/i18n/translations";
 import { IMAGES, NAV_SERVICES } from "@/lib/services";
-import { loadClientInfo, loadRecentOrder } from "@/lib/clientInfo";
 import ServicesMenu from "./ServicesMenu";
 import WAPopover from "./WAPopover";
 import GlobalSearch from "./GlobalSearch";
+import BrandLogo from "./BrandLogo";
 
 const NAV_KEYS = [
-  { href: "/",           key: "nav.home" },
-  { href: "/services",   key: "nav.services" },
-  { href: "/blog",       key: "nav.blog" },
-  { href: "/promo",      key: "nav.promo", highlight: true },
-  { href: "/paiement",   key: "nav.payment" },
-  { href: "/historique", key: "nav.history" },
-  { href: "/a-propos",   key: "nav.about" },
+  { href: "/",         key: "nav.home" },
+  { href: "/services", key: "nav.services" },
+  { href: "/promo",    key: "nav.promo", highlight: true },
 ];
 
 export default function Navbar() {
@@ -34,41 +30,11 @@ export default function Navbar() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [servicesOpen, setServicesOpen] = useState(false);
   const [authMenuOpen, setAuthMenuOpen] = useState(false);
-  const [historyVisible, setHistoryVisible] = useState(false);
   const isServicesActive = pathname.startsWith("/services");
   const { data: session, status } = useSession();
   const sessionUser = session?.user as { name?: string | null; email?: string | null; id?: string } | null | undefined;
   const sessionName = sessionUser?.name || sessionUser?.email || "Mon Compte";
   const sessionInitial = sessionName.trim().charAt(0).toUpperCase() || "C";
-  const visibleNavKeys = NAV_KEYS.filter(l => l.href !== "/historique" || historyVisible);
-
-  // Bouton "Historique" : affiché si l'utilisateur connecté possède ≥1 commande,
-  // ou si l'invité a un email / une commande sauvegardée (checkout précédent).
-  useEffect(() => {
-    async function checkHistoryAccess() {
-      if (status === "authenticated") {
-        const email = sessionUser?.email;
-        const userId = sessionUser?.id;
-        const q = new URLSearchParams();
-        if (email) q.set("email", email);
-        if (userId) q.set("userId", userId);
-        try {
-          const res = await fetch(`/api/orders?${q.toString()}`);
-          const rows = await res.json();
-          setHistoryVisible(Array.isArray(rows) && rows.length > 0);
-        } catch {
-          setHistoryVisible(false);
-        }
-        return;
-      }
-      const info = loadClientInfo();
-      const recent = loadRecentOrder((info?.email ?? "").trim().toLowerCase());
-      setHistoryVisible(Boolean(info?.email || recent?.orderId));
-    }
-    checkHistoryAccess();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status, sessionUser]);
-
   useEffect(() => {
     function handleKey(e: KeyboardEvent) {
       if ((e.ctrlKey || e.metaKey) && e.key === "k") {
@@ -89,10 +55,12 @@ export default function Navbar() {
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-12 h-16 flex items-center justify-between gap-4">
         {/* Logo */}
-        <Link href="/" className="flex min-w-0 items-center gap-2 shrink">
-          <div className="chreol-logo-wrap w-9 h-9">
+        <Link href="/" className="flex min-w-0 shrink-0 items-center gap-2">
+          <div className="relative h-9 w-9 shrink-0">
             <span className="chreol-logo-stars" aria-hidden="true"><span>✦</span><span>✦</span></span>
-            <Image src={IMAGES.logo} alt="Chreol Empire" fill style={{ objectFit: "contain" }} className="chreol-logo-spin" unoptimized />
+            <div className="chreol-logo-wrap chreol-logo-spin h-9 w-9 overflow-hidden">
+              <BrandLogo size={36} alt="Chreol Empire" className="h-9 w-9 object-contain" />
+            </div>
           </div>
           <span className="flex flex-col leading-tight">
             <span className="hidden min-[400px]:inline font-black text-[var(--text-primary)] text-lg whitespace-nowrap">
@@ -106,7 +74,7 @@ export default function Navbar() {
 
         {/* Nav links — desktop */}
         <nav className="hidden lg:flex items-center gap-1">
-          {visibleNavKeys.map(l => l.href === "/services" ? (
+          {NAV_KEYS.map(l => l.href === "/services" ? (
             /* Services — sous-menu (dropdown) */
             <ServicesMenu key="services" />
           ) : (
@@ -156,21 +124,13 @@ export default function Navbar() {
                   >
                     <span>👤</span> Mon Espace Client
                   </Link>
-                  <Link
-                    href="/historique"
-                    onClick={() => setAuthMenuOpen(false)}
-                    className="flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-bold transition-colors"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    <span>📜</span> Mon historique
-                  </Link>
                   <button
                     type="button"
                     onClick={() => { setAuthMenuOpen(false); signOut({ callbackUrl: "/" }); }}
                     className="flex items-center gap-2 w-full px-3 py-2 rounded-xl text-sm font-bold transition-colors"
                     style={{ color: "#EF4444" }}
                   >
-                    <span>🚪</span> Se déconnecter
+                    <span>🚪</span> Déconnexion
                   </button>
                 </div>
               )}
@@ -262,7 +222,7 @@ export default function Navbar() {
           className="lg:hidden flex overflow-x-auto gap-2 px-4 pb-3 pt-1 no-scrollbar"
           style={{ borderTop: "1px solid var(--border)" }}
         >
-          {visibleNavKeys.map(l => l.href === "/services" ? (
+          {NAV_KEYS.map(l => l.href === "/services" ? (
             /* Services — sous-menu (panneau expansible) */
             <button
               key="services"

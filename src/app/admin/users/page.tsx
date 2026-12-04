@@ -14,6 +14,7 @@ interface AdminUser {
 export default function AdminUsersPage() {
   const router = useRouter();
   const [users, setUsers] = useState<AdminUser[]>([]);
+  const [total, setTotal] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -25,6 +26,7 @@ export default function AdminUsersPage() {
       const data = await res.json();
       if (!res.ok) { setError(data?.error || "Erreur chargement utilisateurs"); setUsers([]); return; }
       setUsers(Array.isArray(data?.users) ? (data.users as AdminUser[]) : []);
+      setTotal(typeof data?.total === "number" ? data.total : null);
     } catch {
       setError("Erreur chargement utilisateurs");
       setUsers([]);
@@ -52,7 +54,14 @@ export default function AdminUsersPage() {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-black text-white">👥 Utilisateurs</h1>
+        <div className="flex items-center gap-3">
+          <h1 className="text-2xl font-black text-white">👥 Utilisateurs</h1>
+          {total !== null && (
+            <span className="rounded-full px-3 py-1 text-xs font-black tabular-nums" style={{ background: "#C9A84C22", color: "var(--gold)" }}>
+              {total} inscrits
+            </span>
+          )}
+        </div>
         <button onClick={fetchUsers} className="text-xs px-4 py-2 rounded-full font-bold"
           style={{ background: "var(--bg-elevated)", color: "var(--text-secondary)", border: "1px solid var(--border)" }}>
           🔄 Rafraîchir

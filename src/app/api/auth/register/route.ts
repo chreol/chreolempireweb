@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient as createSupabaseAdminClient } from "@supabase/supabase-js";
+import { announceNewSignup } from "@/lib/authUsers";
+import { sendWelcomeEmail } from "@/lib/emails/welcomeEmail";
 
 export const runtime = "nodejs";
 
@@ -23,11 +25,23 @@ export async function POST(req: Request) {
       { auth: { persistSession: false, autoRefreshToken: false } },
     );
 
-    const { data, error } = await supabase.auth.signUp({
+    let { data, error } = await supabase.auth.signUp({
       email,
       password,
       options: { data: { full_name: name } },
     });
+
+    if (error?.message?.toLowerCase().includes("rate limit")) {
+      console.error("[auth/register] signUp limité, repli sans email de confirmation");
+      const created = await supabase.auth.admin.createUser({
+        email,
+        password,
+        email_confirm: true,
+        user_metadata: { full_name: name },
+      });
+      data = { user: created.data.user, session: null };
+      error = created.error;
+    }
 
     if (error) {
       if (error.message?.toLowerCase().includes("already registered") || error.message?.toLowerCase().includes("already")) {
@@ -37,40 +51,21 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: error.message ?? "Création du compte impossible." }, { status: 500 });
     }
 
-    // Notification admin (email Brevo + Telegram) — non bloquante pour le client.
-    try {
-      const adminEmail = process.env.ADMIN_EMAIL ?? "contact@chreolempire.com";
-      await fetch("https://api.brevo.com/v3/smtp/email", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "api-key": process.env.BREVO_API_KEY ?? "" },
-        body: JSON.stringify({
-          sender: { name: "Chreol Empire", email: process.env.BREVO_SENDER_EMAIL ?? "chreolempire00@gmail.com" },
-          to: [{ email: adminEmail, name: "Chreol Empire Admin" }],
-          subject: `🆕 [CHREOL EMPIRE] Nouvelle inscription : ${name}`,
-          htmlContent: `<p>Un nouvel utilisateur s'est inscrit : <strong>${email}</strong> (Nom : ${name}).</p>`,
-        }),
-      });
-    } catch (e) {
-      console.error("[auth/register] notification admin email échouée :", e);
+    if (data.user?.id && !data.user.email_confirmed_at) {
+      const confirmed = await supabase.auth.admin.updateUserById(data.user.id, { email_confirm: true });
+      if (confirmed.error) {
+        console.error("[auth/register] confirmation :", confirmed.error.message);
+      }
     }
 
     try {
-      const tgToken = process.env.TELEGRAM_BOT_TOKEN;
-      const tgChatId = process.env.TELEGRAM_CHAT_ID;
-      if (tgToken && tgChatId) {
-        await fetch(`https://api.telegram.org/bot${tgToken}/sendMessage`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            chat_id: tgChatId,
-            text: `🆕 Nouvelle inscription : ${name} — ${email}`,
-            parse_mode: "HTML",
-            disable_web_page_preview: true,
-          }),
-        });
-      }
-    } catch (e) {
-      console.error("[auth/register] notification telegram échouée :", e);
+      await sendWelcomeEmail(data.user?.email ?? email, name);
+    } catch (error) {
+      console.error("[auth/register] email de bienvenue :", error instanceof Error ? error.message : "unknown");
+    }
+
+    if (data.user?.id) {
+      await announceNewSignup(data.user.id, name, data.user.email ?? email);
     }
 
     return NextResponse.json({ ok: true, user: { id: data?.user?.id ?? null, email: data?.user?.email ?? email } });

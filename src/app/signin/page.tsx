@@ -1,13 +1,14 @@
 "use client";
 
-import { signIn } from "next-auth/react";
+import { signIn, useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Image from "next/image";
 import { motion } from "framer-motion";
 import { Eye, EyeOff, Lock, Mail } from "lucide-react";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { IMAGES } from "@/lib/services";
+import BrandLogo from "@/components/BrandLogo";
 
 const enter = { type: "spring" as const, duration: 0.45, bounce: 0 };
 const iconSwap = { type: "spring" as const, duration: 0.3, bounce: 0 };
@@ -31,6 +32,18 @@ export default function SignInPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const { status } = useSession();
+
+  useEffect(() => {
+    if (status === "authenticated") {
+      router.replace("/compte");
+      return;
+    }
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("error") === "Callback") {
+      setError("Connexion Google impossible. Réessayez.");
+    }
+  }, [status, router]);
 
   async function handleCredentials(e: React.FormEvent) {
     e.preventDefault();
@@ -39,10 +52,10 @@ export default function SignInPage() {
     const result = await signIn("credentials", { email, password, redirect: false });
     setBusy(false);
     if (result?.error || !result?.ok) {
-      setError("Email ou mot de passe incorrect.");
+      setError(result?.error && result.error !== "CredentialsSignin" ? result.error : "Email ou mot de passe incorrect.");
       return;
     }
-    router.push("/");
+    router.push("/compte");
     router.refresh();
   }
 
@@ -75,13 +88,7 @@ export default function SignInPage() {
             transition={{ ...enter, delay: 0.08 }}
             className="mb-6 text-center"
           >
-            <Image
-              src={IMAGES.logo}
-              alt="CHREOL EMPIRE"
-              width={76}
-              height={76}
-              className="mx-auto outline outline-1 -outline-offset-1 outline-white/10"
-            />
+            <BrandLogo size={76} className="mx-auto h-[76px] w-[76px] rounded-full object-contain outline outline-1 -outline-offset-1 outline-white/10" />
             <h1 className="mt-4 text-2xl font-black text-white text-balance">
               {t("auth.signin.title")}
             </h1>
@@ -99,7 +106,7 @@ export default function SignInPage() {
             <button
               type="button"
               disabled={busy}
-              onClick={() => signIn("google", { redirect: true })}
+              onClick={() => signIn("google", { callbackUrl: "/compte" })}
               className="flex w-full items-center justify-center gap-3 rounded-2xl bg-white py-3 text-sm font-bold text-black transition-transform duration-150 ease-out hover:opacity-90 active:scale-[0.96] disabled:opacity-50"
             >
               <GoogleMark />
@@ -174,6 +181,14 @@ export default function SignInPage() {
                 </span>
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={() => router.push("/forgot-password")}
+              className="mb-3 text-xs font-bold text-[var(--gold)] transition-opacity duration-150 hover:opacity-80"
+            >
+              Mot de passe oublié ?
+            </button>
 
             {error && <p className="mb-3 text-xs text-red-400">{error}</p>}
 

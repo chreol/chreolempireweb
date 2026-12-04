@@ -1,7 +1,18 @@
 "use client";
 
-import Link from "next/link";
+import { useState } from "react";
 import { signOut } from "next-auth/react";
+import { CONTACT } from "@/lib/services";
+import OrderHistoryList, { useClientOrders } from "@/components/OrderHistoryList";
+
+type Tab = "overview" | "orders" | "profile" | "support";
+
+const TABS: { id: Tab; label: string }[] = [
+  { id: "overview", label: "Vue d'ensemble" },
+  { id: "orders", label: "Historique" },
+  { id: "profile", label: "Mon Profil" },
+  { id: "support", label: "Support" },
+];
 
 type Props = {
   name: string;
@@ -16,55 +27,187 @@ function formatInscription(value: string | null): string {
   return date.toLocaleDateString("fr-FR", { day: "2-digit", month: "long", year: "numeric" });
 }
 
-export default function CompteDashboard({ name, email, createdAt }: Props) {
+function PasswordChange() {
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    setMessage("");
+    setError("");
+    if (password.length < 8) {
+      setError("Le mot de passe doit contenir au moins 8 caractères.");
+      return;
+    }
+    if (password !== confirm) {
+      setError("Les mots de passe ne correspondent pas.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const response = await fetch("/api/auth/change-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setError(typeof data.error === "string" ? data.error : "Modification impossible.");
+        return;
+      }
+      setPassword("");
+      setConfirm("");
+      setMessage("Mot de passe mis à jour.");
+    } catch {
+      setError("Modification impossible. Réessayez.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 py-10 sm:px-6">
-      <h1 className="text-balance text-3xl font-black text-white">Mon espace client</h1>
-      <p className="mt-2 text-pretty text-sm text-white/60">
-        Retrouvez votre profil, vos commandes et la déconnexion.
-      </p>
+    <form onSubmit={submit} className="mt-8 border-t border-white/10 pt-6">
+      <h2 className="text-lg font-black text-white">Changer le mot de passe</h2>
+      <label className="mt-4 block text-xs font-bold text-white/50" htmlFor="new-password">Nouveau mot de passe</label>
+      <input
+        id="new-password"
+        type="password"
+        value={password}
+        onChange={(event) => setPassword(event.target.value)}
+        minLength={8}
+        required
+        className="mt-1.5 w-full rounded-2xl border border-white/10 bg-black px-4 py-3 text-sm text-white outline-none"
+      />
+      <label className="mt-3 block text-xs font-bold text-white/50" htmlFor="confirm-password">Confirmation</label>
+      <input
+        id="confirm-password"
+        type="password"
+        value={confirm}
+        onChange={(event) => setConfirm(event.target.value)}
+        minLength={8}
+        required
+        className="mt-1.5 w-full rounded-2xl border border-white/10 bg-black px-4 py-3 text-sm text-white outline-none"
+      />
+      {error && <p className="mt-3 text-xs text-red-400">{error}</p>}
+      {message && <p className="mt-3 text-xs text-[#4ADE80]">{message}</p>}
+      <button
+        type="submit"
+        disabled={busy}
+        className="mt-4 inline-flex min-h-11 items-center justify-center rounded-2xl bg-[var(--gold)] px-5 text-sm font-black text-black transition-[opacity,transform] duration-150 ease-out hover:opacity-90 active:scale-[0.96] disabled:opacity-50"
+      >
+        {busy ? "Enregistrement..." : "Enregistrer le mot de passe"}
+      </button>
+    </form>
+  );
+}
 
-      <section className="mt-8 rounded-3xl border border-[var(--gold)]/30 bg-[#111111] p-5 sm:p-6">
-        <p className="text-xs font-black uppercase tracking-widest text-[var(--gold)]">Profil</p>
-        <dl className="mt-4 space-y-3 text-sm">
-          <div>
-            <dt className="text-white/50">Nom</dt>
-            <dd className="mt-0.5 font-bold text-white">{name}</dd>
-          </div>
-          <div>
-            <dt className="text-white/50">Email</dt>
-            <dd className="mt-0.5 font-bold text-white">{email}</dd>
-          </div>
-          <div>
-            <dt className="text-white/50">Date d&apos;inscription</dt>
-            <dd className="mt-0.5 font-bold tabular-nums text-white">{formatInscription(createdAt)}</dd>
-          </div>
-        </dl>
-      </section>
+export default function CompteDashboard({ name, email, createdAt }: Props) {
+  const [tab, setTab] = useState<Tab>("overview");
+  const { orders } = useClientOrders();
+  const spent = orders.filter((order) => order.status !== "cancelled").reduce((sum, order) => sum + order.amount, 0);
+  const pending = orders.filter((order) => order.status === "pending").length;
+  const delivered = orders.filter((order) => order.status === "completed").length;
+  const whatsapp = `https://wa.me/${CONTACT.whatsapp.replace(/\D/g, "")}`;
 
-      <section className="mt-4 rounded-3xl border border-white/10 bg-[#111111] p-5 sm:p-6">
-        <p className="text-xs font-black uppercase tracking-widest text-[var(--gold)]">Commandes</p>
-        <p className="mt-3 text-pretty text-sm text-white/70">
-          Consultez le détail de vos achats et le suivi de livraison.
-        </p>
-        <Link
-          href="/historique"
-          className="mt-4 inline-flex min-h-11 items-center justify-center rounded-2xl bg-[var(--gold)] px-5 text-sm font-black text-black transition-[opacity,transform] duration-150 ease-out hover:opacity-90 active:scale-[0.96]"
-        >
-          Voir mon historique
-        </Link>
-      </section>
+  return (
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-8 sm:px-6 lg:flex-row lg:py-10">
+      <nav className="lg:w-56 lg:shrink-0">
+        <div className="flex gap-2 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible lg:pb-0">
+          {TABS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTab(item.id)}
+              className="shrink-0 rounded-2xl px-4 py-3 text-left text-sm font-black transition-[background-color,color,transform] duration-150 ease-out active:scale-[0.96] lg:w-full"
+              style={{
+                background: tab === item.id ? "var(--gold)" : "#111111",
+                color: tab === item.id ? "#0A0A0A" : "#FFFFFF",
+                boxShadow: "0 0 0 1px rgba(201,168,76,0.28)",
+              }}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      </nav>
 
-      <section className="mt-4 rounded-3xl border border-white/10 bg-[#111111] p-5 sm:p-6">
-        <p className="text-xs font-black uppercase tracking-widest text-[var(--gold)]">Paramètres</p>
-        <button
-          type="button"
-          onClick={() => signOut({ callbackUrl: "/" })}
-          className="mt-4 inline-flex min-h-11 items-center justify-center rounded-2xl border border-red-500/40 px-5 text-sm font-black text-red-400 transition-[opacity,transform] duration-150 ease-out hover:opacity-90 active:scale-[0.96]"
-        >
-          Se déconnecter
-        </button>
-      </section>
+      <div className="min-w-0 flex-1">
+        {tab === "overview" && (
+          <section>
+            <h1 className="text-balance text-3xl font-black text-white">Bienvenue, {name}</h1>
+            <p className="mt-2 text-pretty text-sm text-white/60">Votre espace CHREOL EMPIRE.</p>
+            <div className="mt-6 grid gap-3 sm:grid-cols-3">
+              {[
+                ["Total dépensé", `${spent.toLocaleString("fr-FR")} FCFA`],
+                ["Commandes en cours", String(pending)],
+                ["Commandes livrées", String(delivered)],
+              ].map(([label, value]) => (
+                <article key={label} className="rounded-3xl border border-[var(--gold)]/30 bg-[#111111] p-5">
+                  <p className="text-xs font-bold uppercase tracking-wider text-white/50">{label}</p>
+                  <p className="mt-2 text-2xl font-black tabular-nums text-[var(--gold)]">{value}</p>
+                </article>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {tab === "orders" && (
+          <section>
+            <h1 className="text-balance text-3xl font-black text-white">Historique</h1>
+            <div className="mt-6">
+              <OrderHistoryList embedded />
+            </div>
+          </section>
+        )}
+
+        {tab === "profile" && (
+          <section className="rounded-3xl border border-[var(--gold)]/30 bg-[#111111] p-5 sm:p-6">
+            <h1 className="text-balance text-3xl font-black text-white">Mon profil</h1>
+            <dl className="mt-6 space-y-4 text-sm">
+              <div>
+                <dt className="text-white/50">Nom</dt>
+                <dd className="mt-0.5 font-bold text-white">{name}</dd>
+              </div>
+              <div>
+                <dt className="text-white/50">Email</dt>
+                <dd className="mt-0.5 font-bold text-white">{email}</dd>
+              </div>
+              <div>
+                <dt className="text-white/50">Date d&apos;inscription</dt>
+                <dd className="mt-0.5 font-bold tabular-nums text-white">{formatInscription(createdAt)}</dd>
+              </div>
+            </dl>
+            <PasswordChange />
+            <button
+              type="button"
+              onClick={() => signOut({ callbackUrl: "/" })}
+              className="mt-6 inline-flex min-h-11 items-center justify-center rounded-2xl bg-red-600 px-5 text-sm font-black text-white transition-[opacity,transform] duration-150 ease-out hover:opacity-90 active:scale-[0.96]"
+            >
+              Se déconnecter
+            </button>
+          </section>
+        )}
+
+        {tab === "support" && (
+          <section className="rounded-3xl border border-white/10 bg-[#111111] p-5 sm:p-6">
+            <h1 className="text-balance text-3xl font-black text-white">Support</h1>
+            <p className="mt-3 max-w-lg text-pretty text-sm text-white/70">
+              Une question sur une commande ? L&apos;équipe répond sur WhatsApp, 7j/7.
+            </p>
+            <a
+              href={whatsapp}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-6 inline-flex min-h-11 items-center justify-center rounded-2xl bg-[#25D366] px-5 text-sm font-black text-white transition-[opacity,transform] duration-150 ease-out hover:opacity-90 active:scale-[0.96]"
+            >
+              Contacter le support
+            </a>
+          </section>
+        )}
+      </div>
     </div>
   );
 }

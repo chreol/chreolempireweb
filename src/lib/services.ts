@@ -21,7 +21,7 @@ export const SOCIAL_LINKS = {
 };
 
 export const IMAGES = {
-  logo:       "/assets/Logo_Chreol_Empire_revue-removebg-preview.png",
+  logo:       "/logo.png",
   whatsapp:   "/assets/whatsapp.webp",
   telegram:   "/assets/telegram.webp",
   instagram:  "/assets/instagram.webp",

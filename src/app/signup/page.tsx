@@ -1,5 +1,6 @@
 "use client";
 
+import { signIn } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -23,17 +24,20 @@ export default function SignUpPage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name, email, password }),
     });
-    setBusy(false);
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       setError(data?.error || "Impossible de créer le compte.");
+      setBusy(false);
       return;
     }
+    const login = await signIn("credentials", { email, password, redirect: false, callbackUrl: "/compte" });
+    if (login?.ok) {
+      router.push("/compte");
+      router.refresh();
+      return;
+    }
+    setBusy(false);
     setDone(true);
-  }
-
-  function goSignIn() {
-    router.push("/signin");
   }
 
   return (
@@ -49,11 +53,11 @@ export default function SignUpPage() {
             <p className="text-sm mb-6" style={{ color: "#4ADE80" }}>Compte créé avec succès.</p>
             <button
               type="button"
-              onClick={goSignIn}
+              onClick={() => router.push("/compte")}
               className="w-full py-3 rounded-xl text-sm font-black text-black active:scale-[0.97]"
               style={{ background: "var(--gold)" }}
             >
-              Se connecter
+              Accéder à mon espace
             </button>
           </div>
         ) : (

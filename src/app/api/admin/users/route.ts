@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { getAdminSecret, verifyAdminToken } from "@/lib/adminAuth";
+import { countAuthUsers } from "@/lib/subscriberCount";
 
 export const runtime = "nodejs";
 
@@ -14,8 +15,14 @@ export async function GET(req: NextRequest): Promise<Response> {
   if (!(await authOk(req))) return Response.json({ error: "Non autorisé" }, { status: 401 });
 
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const serviceKey = process.env.SUPABASE_SERVICE_KEY;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
   if (!url || !serviceKey) return Response.json({ error: "Supabase non configuré" }, { status: 503 });
+
+  if (req.nextUrl.searchParams.get("count") === "1") {
+    const total = await countAuthUsers();
+    if (total === null) return Response.json({ error: "Erreur Supabase" }, { status: 502 });
+    return Response.json({ total });
+  }
 
   const page = Math.max(1, parseInt(req.nextUrl.searchParams.get("page") ?? "1", 10));
   const perPage = Math.min(100, Math.max(1, parseInt(req.nextUrl.searchParams.get("per_page") ?? "100", 10)));
@@ -39,5 +46,6 @@ export async function GET(req: NextRequest): Promise<Response> {
     };
   });
 
-  return Response.json({ users: list, total: Number(data?.total ?? list.length) });
+  const counted = await countAuthUsers();
+  return Response.json({ users: list, total: counted ?? Number(data?.total ?? list.length) });
 }

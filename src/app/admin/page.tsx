@@ -113,6 +113,7 @@ export default function AdminPage() {
   const [offerLoading, setOfferLoading] = useState(false);
   const [offerForm, setOfferForm]       = useState<Partial<Offer>>({ currency: "FCFA", active: true, service: "cartes-cadeaux" });
   const [offerMsg, setOfferMsg]         = useState("");
+  const [subscriberCount, setSubscriberCount] = useState<number | null>(null);
 
   const fetchOrders = useCallback(async () => {
     setLoading(true);
@@ -125,6 +126,15 @@ export default function AdminPage() {
 
   // eslint-disable-next-line react-hooks/set-state-in-effect -- chargement des commandes (setLoading dans fetchOrders)
   useEffect(() => { fetchOrders(); }, [fetchOrders]);
+
+  useEffect(() => {
+    fetch("/api/admin/users?count=1")
+      .then((response) => response.ok ? response.json() : null)
+      .then((data) => {
+        if (typeof data?.total === "number") setSubscriberCount(data.total);
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (tab === "analytics" && !analytics) {
@@ -286,6 +296,11 @@ export default function AdminPage() {
             <span style={{ color: "var(--gold)" }}>Chreol</span>Empire Admin
           </p>
           <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>Tableau de bord</p>
+          {subscriberCount !== null && (
+            <span className="mt-2 inline-flex rounded-full px-3 py-1 text-xs font-black tabular-nums" style={{ background: "#C9A84C22", color: "var(--gold)" }}>
+              👥 {subscriberCount} inscrits
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <button type="button" onClick={() => setPasswordOpen(true)} className="text-xs px-3 sm:px-4 py-2 rounded-full whitespace-nowrap active:scale-[0.96]"
