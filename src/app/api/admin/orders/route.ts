@@ -31,7 +31,8 @@ export async function GET(req: NextRequest): Promise<Response> {
 
   const { searchParams } = new URL(req.url);
   const status = searchParams.get("status");
-  const limit  = parseInt(searchParams.get("limit") ?? "100", 10);
+  const requested = parseInt(searchParams.get("limit") ?? "100", 10);
+  const limit = Number.isFinite(requested) ? Math.min(Math.max(requested, 1), 1000) : 100;
 
   let endpoint = `${url}/rest/v1/orders?select=*&order=created_at.desc&limit=${limit}`;
   if (status && status !== "all") endpoint += `&status=eq.${status}`;

@@ -34,6 +34,7 @@ const GROUPS: NavGroup[] = [
     label: "Pilotage",
     items: [
       { href: "/admin/finances", key: "finances", label: "Finances" },
+      { href: "/admin/rentabilite", key: "rentabilite", label: "Rentabilité" },
       { href: "/admin?section=report", key: "report", label: "Exports" },
       { href: "/admin?section=analytics", key: "analytics", label: "Statistiques" },
     ],
@@ -56,7 +57,8 @@ export default function AdminShell({
   function active(key: string) {
     if (key === "users") return pathname.startsWith("/admin/users");
     if (key === "finances") return pathname.startsWith("/admin/finances");
-    if (pathname.startsWith("/admin/users") || pathname.startsWith("/admin/finances")) return false;
+    if (key === "rentabilite") return pathname.startsWith("/admin/rentabilite");
+    if (pathname.startsWith("/admin/users") || pathname.startsWith("/admin/finances") || pathname.startsWith("/admin/rentabilite")) return false;
     if (key === "orders") return !section || section === "orders";
     return section === key;
   }

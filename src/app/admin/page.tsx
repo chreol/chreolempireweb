@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import OrderDetailsModal from "@/components/admin/OrderDetailsModal";
 import AdminShell from "@/components/admin/AdminShell";
 import { patchForWorkflow, workflowOf, type OrderWorkflow } from "@/lib/orderWorkflow";
-import { SERVICE_LABEL, SERVICES, orderServiceKey } from "@/lib/orderService";
+import { SERVICE_LABEL, SERVICES, isPayoutService, orderServiceKey } from "@/lib/orderService";
 
 const SERVICES_LIST = SERVICES;
 
@@ -28,6 +28,10 @@ function sumTotals(list: { total: number }[]): number {
   return list.reduce((sum, order) => sum + (Number(order.total) || 0), 0);
 }
 
+function sumIncoming(list: Order[]): number {
+  return list.reduce((sum, order) => sum + (isPayoutService(order) ? 0 : (Number(order.total) || 0)), 0);
+}
+
 function formatFcfa(value: number): string {
   return `${value.toLocaleString("fr-FR")} F`;
 }
@@ -40,8 +44,8 @@ function buildServiceRows(list: Order[]) {
       label: SERVICE_LABEL[key],
       count: group.length,
       waiting: sumTotals(group.filter(order => workflowOf(order.status, order.payment_status) === "PENDING")),
-      paid: sumTotals(group.filter(isPaidOpen)),
-      collected: sumTotals(group.filter(isCollected)),
+      paid: sumIncoming(group.filter(isPaidOpen)),
+      collected: sumIncoming(group.filter(isCollected)),
     };
   }).filter(row => row.count > 0);
 }
@@ -137,7 +141,7 @@ interface Order {
   payment_status?: string | null;
   created_at: string;
   proof_url?: string | null;
-  details?: { sourceUrl?: string; service?: string; items?: { name: string; qty: number; price: number }[] };
+  details?: { sourceUrl?: string; service?: string; flow?: string | null; is_payout_service?: boolean; items?: { name: string; qty: number; price: number }[] };
 }
 
 const STATUS_LABEL: Record<string, { label: string; color: string; bg: string }> = {
@@ -211,6 +215,8 @@ function AdminDashboard() {
   const [serviceFilter, setServiceFilter] = useState("all");
   const [minAmount, setMinAmount] = useState("");
   const [maxAmount, setMaxAmount] = useState("");
+  const [pageSize, setPageSize] = useState(25);
+  const [page, setPage] = useState(1);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkWorkflow, setBulkWorkflow] = useState<OrderWorkflow>("PROCESSING");
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -224,7 +230,7 @@ function AdminDashboard() {
 
   const fetchOrders = useCallback(async () => {
     setLoading(true);
-    const res = await fetch("/api/admin/orders?status=all&limit=200");
+    const res = await fetch("/api/admin/orders?status=all&limit=1000");
     if (res.status === 401) { router.push("/admin/login"); return; }
     const data = await res.json();
     setOrders(Array.isArray(data) ? data : []);
@@ -454,12 +460,15 @@ function AdminDashboard() {
   const visibleOrders = serviceFilter === "all"
     ? scopedOrders
     : scopedOrders.filter(order => orderServiceKey(order) === serviceFilter);
+  const pageCount = Math.max(1, Math.ceil(visibleOrders.length / pageSize));
+  const currentPage = Math.min(page, pageCount);
+  const pagedOrders = visibleOrders.slice((currentPage - 1) * pageSize, currentPage * pageSize);
   const serviceRows = buildServiceRows(scopedOrders);
   const reportOrders = orders.filter(order => !reportMonth || String(order.created_at ?? "").startsWith(reportMonth));
   const reportRows = buildServiceRows(reportOrders);
 
-  const paidAmount = sumTotals(orders.filter(isPaidOpen));
-  const collectedAmount = sumTotals(orders.filter(isCollected));
+  const paidAmount = sumIncoming(orders.filter(isPaidOpen));
+  const collectedAmount = sumIncoming(orders.filter(isCollected));
 
   const copy = SECTION_COPY[tab];
 
@@ -477,7 +486,7 @@ function AdminDashboard() {
           { key: "pending", label: "À traiter", value: String(counts.pending), hint: "paiement ou preuve" },
           { key: "processing", label: "En cours", value: String(counts.processing), hint: "en traitement" },
           { key: "paid", label: "Payées", value: formatFcfa(paidAmount), hint: `${counts.paid} réglées, pas livrées` },
-          { key: "delivered", label: "Encaissées", value: formatFcfa(collectedAmount), hint: `${counts.delivered} livrées` },
+          { key: "delivered", label: "Encaissées", value: formatFcfa(collectedAmount), hint: `${counts.delivered} livrées, hors décaissements` },
         ] as const).map(card => {
           const on = statusFilter === card.key;
           return (
@@ -524,7 +533,15 @@ function AdminDashboard() {
               Exporter CSV
             </button>
             </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              <select
+                value={pageSize}
+                onChange={event => { setPageSize(Number(event.target.value)); setPage(1); }}
+                className="min-h-11 rounded-xl bg-[#111111] px-3 text-sm text-white outline-none"
+                style={{ boxShadow: "0 0 0 1px rgba(255,255,255,0.08)" }}
+              >
+                {[25, 50, 100, 150, 200].map(size => <option key={size} value={size}>{size} par page</option>)}
+              </select>
               <select
                 value={serviceFilter}
                 onChange={event => setServiceFilter(event.target.value)}
@@ -602,28 +619,29 @@ function AdminDashboard() {
               Aucune commande trouvée
             </div>
           ) : (
+            <>
             <div className="flex flex-col gap-3">
               <label className="flex min-h-10 w-fit items-center gap-3 px-1 text-xs font-bold text-white/70">
                 <input
                   type="checkbox"
-                  checked={visibleOrders.every(order => selectedIds.includes(order.id))}
+                  checked={pagedOrders.length > 0 && pagedOrders.every(order => selectedIds.includes(order.id))}
                   onChange={() => {
-                    const ids = visibleOrders.map(order => order.id);
+                    const ids = pagedOrders.map(order => order.id);
                     const allOn = ids.every(id => selectedIds.includes(id));
                     setSelectedIds(allOn ? selectedIds.filter(id => !ids.includes(id)) : [...new Set([...selectedIds, ...ids])]);
                   }}
                   className="h-4 w-4 accent-[var(--gold)]"
                 />
-                Sélectionner les commandes affichées
+                Sélectionner cette page
               </label>
-              {visibleOrders.map(order => {
+              {pagedOrders.map(order => {
                 const flow = workflowOf(order.status, order.payment_status);
                 const st = flow === "PAID"
                   ? { label: "Payée", color: "#1D4ED8", bg: "#DBEAFE" }
                   : flow === "PROCESSING"
                     ? { label: "En cours", color: "#C9A84C", bg: "#C9A84C22" }
                     : flow === "DELIVERED"
-                    ? { label: "Livrée", color: "#10B981", bg: "#D1FAE5" }
+                    ? { label: isPayoutService(order) ? "Client payé" : "Livrée", color: "#10B981", bg: "#D1FAE5" }
                     : flow === "CANCELLED"
                       ? STATUS_LABEL.cancelled
                       : STATUS_LABEL.pending;
@@ -784,6 +802,21 @@ function AdminDashboard() {
                 );
               })}
             </div>
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs tabular-nums text-white/50">
+                {visibleOrders.length === 0 ? "0" : `${(currentPage - 1) * pageSize + 1}–${Math.min(currentPage * pageSize, visibleOrders.length)}`} sur {visibleOrders.length}
+              </p>
+              <div className="flex items-center gap-2">
+                <button type="button" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)} className="min-h-11 rounded-xl px-4 text-xs font-bold text-white transition-transform duration-150 ease-out active:scale-[0.96] disabled:opacity-40" style={{ background: "#161616" }}>
+                  Précédent
+                </button>
+                <span className="min-w-16 text-center text-xs font-bold tabular-nums text-white/70">{currentPage} / {pageCount}</span>
+                <button type="button" disabled={currentPage >= pageCount} onClick={() => setPage(currentPage + 1)} className="min-h-11 rounded-xl px-4 text-xs font-bold text-white transition-transform duration-150 ease-out active:scale-[0.96] disabled:opacity-40" style={{ background: "#161616" }}>
+                  Suivant
+                </button>
+              </div>
+            </div>
+            </>
           )}
         </>
       )}

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import AdminShell from "@/components/admin/AdminShell";
 import { readAmount } from "@/lib/orderMargin";
-import { SERVICE_LABEL, SERVICES, orderServiceKey } from "@/lib/orderService";
+import { SERVICE_LABEL, SERVICES, isPayoutService, orderServiceKey } from "@/lib/orderService";
 import { workflowOf } from "@/lib/orderWorkflow";
 
 interface FinanceOrder {
@@ -17,7 +17,7 @@ interface FinanceOrder {
   created_at?: string;
   cost?: number | null;
   profit?: number | null;
-  details?: { service?: string; sourceUrl?: string; cost?: unknown; profit?: unknown } | null;
+  details?: { service?: string; sourceUrl?: string; flow?: string | null; is_payout_service?: boolean; cost?: unknown; profit?: unknown } | null;
 }
 
 function money(value: number): string {
@@ -66,7 +66,7 @@ export default function AdminFinancesPage() {
 
   const visible = orders.filter(order => service === "all" || orderServiceKey(order) === service);
   const paidOrders = visible.filter(countsAsPaid);
-  const revenue = paidOrders.reduce((sum, order) => sum + (Number(order.total) || 0), 0);
+  const revenue = paidOrders.reduce((sum, order) => sum + (isPayoutService(order) ? 0 : (Number(order.total) || 0)), 0);
   const cost = paidOrders.reduce((sum, order) => sum + (amountOf(order, "cost") ?? 0), 0);
   const profit = paidOrders.reduce((sum, order) => sum + (amountOf(order, "profit") ?? 0), 0);
 
@@ -74,7 +74,7 @@ export default function AdminFinancesPage() {
     <AdminShell>
       <h1 className="text-balance text-2xl font-black tracking-tight sm:text-3xl">Finances</h1>
       <p className="mt-1 max-w-2xl text-pretty text-sm text-white/60">
-        Le chiffre d&apos;affaires additionne les commandes payées ou livrées. Le bénéfice est le montant payé moins le coût réel.
+        Le chiffre d&apos;affaires additionne les encaissements payés ou livrés. Coupons, PayPal vente et Crypto vente n&apos;entrent pas dans cette caisse : ce sont des versements au client.
       </p>
 
       <div className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">

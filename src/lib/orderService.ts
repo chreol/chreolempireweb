@@ -13,6 +13,23 @@ export const SERVICE_LABEL: Record<string, string> = {
   autre: "Autre",
 };
 
+type ServiceOrder = {
+  summary?: string;
+  details?: { service?: string; sourceUrl?: string; flow?: string | null; is_payout_service?: boolean } | null;
+};
+
+export function isPayoutService(order: ServiceOrder): boolean {
+  const flag = order.details?.is_payout_service;
+  if (flag === true || flag === false) return flag;
+  const key = orderServiceKey(order);
+  const flow = String(order.details?.flow ?? "").toLowerCase();
+  const summary = (order.summary ?? "").toLowerCase();
+  if (key === "coupons") return true;
+  if (key === "paypal") return flow !== "buy" && !summary.includes("achat");
+  if (key === "crypto") return flow === "sell" || summary.includes("vente");
+  return false;
+}
+
 export function orderServiceKey(order: { summary?: string; details?: { service?: string; sourceUrl?: string } | null }): string {
   const explicit = String(order.details?.service ?? "").toLowerCase();
   const url = String(order.details?.sourceUrl ?? "").toLowerCase();

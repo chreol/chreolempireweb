@@ -1058,6 +1058,7 @@ async function saveOrderToSupabase(p: NotifyPayload): Promise<void> {
     payment_auto:   false,
     details: {
       service,
+      flow: p.flow ?? null,
       sourceUrl: p.sourceUrl ?? null,
       items: p.items,
       commission: p.commission ?? 0,
