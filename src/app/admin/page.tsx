@@ -1,14 +1,100 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
-import { useRouter } from "next/navigation";
-import OrderDetailsModal, { type AdminOrderView } from "@/components/admin/OrderDetailsModal";
-import PasswordModal from "@/components/admin/PasswordModal";
-import { workflowOf } from "@/lib/orderWorkflow";
+import { useState, useEffect, useCallback, Suspense } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import OrderDetailsModal from "@/components/admin/OrderDetailsModal";
+import AdminShell from "@/components/admin/AdminShell";
+import { patchForWorkflow, workflowOf, type OrderWorkflow } from "@/lib/orderWorkflow";
+import { SERVICE_LABEL, SERVICES, orderServiceKey } from "@/lib/orderService";
 
-const SERVICES_LIST = [
-  "cartes-cadeaux", "crypto", "paypal", "coupons", "uba", "factures", "autre",
-];
+const SERVICES_LIST = SERVICES;
+
+function paymentRecorded(order: { payment_status?: string | null }): boolean {
+  const payment = (order.payment_status ?? "").trim().toLowerCase();
+  return payment === "paid" || payment === "payee" || payment === "payée" || payment === "auto";
+}
+
+function isCollected(order: { status: string; payment_status?: string | null }): boolean {
+  return workflowOf(order.status, order.payment_status) === "DELIVERED";
+}
+
+function isPaidOpen(order: { status: string; payment_status?: string | null }): boolean {
+  const flow = workflowOf(order.status, order.payment_status);
+  if (flow === "DELIVERED" || flow === "CANCELLED") return false;
+  return flow === "PAID" || paymentRecorded(order);
+}
+
+function sumTotals(list: { total: number }[]): number {
+  return list.reduce((sum, order) => sum + (Number(order.total) || 0), 0);
+}
+
+function formatFcfa(value: number): string {
+  return `${value.toLocaleString("fr-FR")} F`;
+}
+
+function buildServiceRows(list: Order[]) {
+  return ["cartes-cadeaux", "crypto", "paypal", "coupons", "uba", "factures", "transfert", "autre"].map(key => {
+    const group = list.filter(order => orderServiceKey(order) === key);
+    return {
+      key,
+      label: SERVICE_LABEL[key],
+      count: group.length,
+      waiting: sumTotals(group.filter(order => workflowOf(order.status, order.payment_status) === "PENDING")),
+      paid: sumTotals(group.filter(isPaidOpen)),
+      collected: sumTotals(group.filter(isCollected)),
+    };
+  }).filter(row => row.count > 0);
+}
+
+function ServiceBreakdown({
+  rows,
+  active,
+  onPick,
+}: {
+  rows: ReturnType<typeof buildServiceRows>;
+  active?: string;
+  onPick?: (key: string) => void;
+}) {
+  if (rows.length === 0) {
+    return <p className="mb-4 rounded-2xl bg-[#111111] px-4 py-6 text-center text-sm text-white/50">Aucune commande pour ce filtre.</p>;
+  }
+  return (
+    <div className="mb-4 overflow-x-auto rounded-2xl bg-[#111111]" style={{ boxShadow: "0 0 0 1px rgba(255,255,255,0.08)" }}>
+      <table className="w-full min-w-[720px] text-left text-sm">
+        <thead>
+          <tr className="text-[11px] uppercase tracking-[0.12em] text-white/40">
+            <th className="px-4 py-3 font-bold">Service</th>
+            <th className="px-4 py-3 font-bold">Commandes</th>
+            <th className="px-4 py-3 font-bold">En attente</th>
+            <th className="px-4 py-3 font-bold">Payé</th>
+            <th className="px-4 py-3 font-bold">Encaissé</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(row => {
+            const on = active === row.key;
+            return (
+              <tr key={row.key} style={{ boxShadow: "inset 0 -1px 0 rgba(255,255,255,0.06)", background: on ? "rgba(201,168,76,0.1)" : "transparent" }}>
+                <td className="px-4 py-2">
+                  {onPick ? (
+                    <button type="button" onClick={() => onPick(on ? "all" : row.key)} className="min-h-11 text-left font-bold text-white transition-transform duration-150 ease-out active:scale-[0.96]">
+                      {row.label}
+                    </button>
+                  ) : <span className="font-bold">{row.label}</span>}
+                </td>
+                <td className="px-4 py-2 tabular-nums text-white/80">{row.count}</td>
+                <td className="px-4 py-2 tabular-nums text-white/55">{formatFcfa(row.waiting)}</td>
+                <td className="px-4 py-2 tabular-nums text-[#93C5FD]">{formatFcfa(row.paid)}</td>
+                <td className="px-4 py-2 tabular-nums font-bold text-[var(--gold)]">{formatFcfa(row.collected)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <p className="px-4 py-3 text-xs text-white/45">Payé : réglé et pas encore livré. Encaissé : livré.{onPick ? " Cliquer un service filtre la liste." : ""}</p>
+    </div>
+  );
+}
 
 interface PromoCode {
   id: string;
@@ -51,7 +137,7 @@ interface Order {
   payment_status?: string | null;
   created_at: string;
   proof_url?: string | null;
-  details?: { sourceUrl?: string; items?: { name: string; qty: number; price: number }[] };
+  details?: { sourceUrl?: string; service?: string; items?: { name: string; qty: number; price: number }[] };
 }
 
 const STATUS_LABEL: Record<string, { label: string; color: string; bg: string }> = {
@@ -79,14 +165,29 @@ function formatDate(d: string) {
   return new Date(d).toLocaleString("fr-FR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
-export default function AdminPage() {
+const SECTIONS = ["orders", "clients", "offers", "promo", "campaign", "report", "analytics"] as const;
+type Section = (typeof SECTIONS)[number];
+
+const SECTION_COPY: Record<Section, { title: string; text: string }> = {
+  orders: { title: "Commandes", text: "Payé : le client a réglé, la livraison n’est pas faite. Encaissé : la commande est livrée. Le tableau sépare ces montants par service." },
+  clients: { title: "Clients", text: "Classement par montant déjà encaissé. Or à partir de 200 000 F, Argent à partir de 50 000 F." },
+  offers: { title: "Offres", text: "Une offre active apparaît sur la boutique. Le prix promo remplace le prix normal." },
+  promo: { title: "Codes promo", text: "Un code en pourcentage ou en FCFA. 0 utilisation max signifie illimité." },
+  campaign: { title: "Messages", text: "L'email part à tous les clients du filtre. WhatsApp ouvre une conversation, une par client." },
+  report: { title: "Exports", text: "Rapport par service, puis export CSV. Payé et encaissé ne sont pas additionnés." },
+  analytics: { title: "Statistiques", text: "Les visites détaillées restent dans Vercel et Google. Ici, seulement les raccourcis." },
+};
+
+function AdminDashboard() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const requested = searchParams.get("section");
+  const tab: Section = SECTIONS.includes(requested as Section) ? (requested as Section) : "orders";
   const [orders, setOrders]         = useState<Order[]>([]);
   const [statusFilter, setFilter]   = useState("all");
   const [loading, setLoading]       = useState(true);
   const [actionId, setActionId]     = useState<string | null>(null);
   const [analytics, setAnalytics]   = useState<{ configured: boolean; pages?: unknown; events?: unknown } | null>(null);
-  const [tab, setTab]               = useState<"orders" | "clients" | "offers" | "promo" | "campaign" | "report" | "analytics">("orders");
   // Promo codes
   const [promos, setPromos]           = useState<PromoCode[]>([]);
   const [promoForm, setPromoForm]     = useState<Partial<PromoCode>>({ type: "percent", value: 10, min_order: 0, max_uses: 0 });
@@ -107,8 +208,14 @@ export default function AdminPage() {
   const [campLoading, setCampLoading] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [serviceFilter, setServiceFilter] = useState("all");
+  const [minAmount, setMinAmount] = useState("");
+  const [maxAmount, setMaxAmount] = useState("");
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkWorkflow, setBulkWorkflow] = useState<OrderWorkflow>("PROCESSING");
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkError, setBulkError] = useState("");
   const [detail, setDetail] = useState<Order | null>(null);
-  const [passwordOpen, setPasswordOpen] = useState(false);
   const [offers, setOffers]             = useState<Offer[]>([]);
   const [offerLoading, setOfferLoading] = useState(false);
   const [offerForm, setOfferForm]       = useState<Partial<Offer>>({ currency: "FCFA", active: true, service: "cartes-cadeaux" });
@@ -247,6 +354,27 @@ export default function AdminPage() {
     fetchOrders();
   }
 
+  async function deleteSelected() {
+    if (selectedIds.length === 0 || bulkBusy) return;
+    if (!confirm(`Supprimer définitivement ${selectedIds.length} commande(s) ?`)) return;
+    setBulkBusy(true);
+    try {
+      const response = await fetch("/api/admin/orders/delete", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: selectedIds }),
+      });
+      if (!response.ok) return;
+      const removed = new Set(selectedIds);
+      setOrders(prev => prev.filter(order => !removed.has(order.id)));
+      setSelectedIds([]);
+      if (expandedId && removed.has(expandedId)) setExpandedId(null);
+      if (detail && removed.has(detail.id)) setDetail(null);
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
   async function deleteOrder(id: string) {
     if (!confirm("Supprimer définitivement cette commande ?")) return;
     const res = await fetch("/api/admin/orders/delete", {
@@ -256,141 +384,215 @@ export default function AdminPage() {
     });
     if (res.ok) {
       setOrders(prev => prev.filter(o => o.id !== id));
+      setSelectedIds(prev => prev.filter(value => value !== id));
       if (expandedId === id) setExpandedId(null);
     }
   }
 
-  async function logout() {
-    await fetch("/api/admin/login", { method: "DELETE" });
-    router.push("/admin/login");
+  const BULK_LABEL: Record<OrderWorkflow, string> = {
+    PENDING: "En attente",
+    PROCESSING: "En cours de traitement",
+    PAID: "Payée",
+    DELIVERED: "Livrée",
+    CANCELLED: "Annulée",
+  };
+
+  async function applyBulk(workflow: OrderWorkflow) {
+    if (selectedIds.length === 0 || bulkBusy) return;
+    if (!confirm(`Passer ${selectedIds.length} commande(s) au statut « ${BULK_LABEL[workflow]} » ?`)) return;
+    setBulkBusy(true);
+    setBulkError("");
+    try {
+      const response = await fetch("/api/admin/orders", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: selectedIds, workflow }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setBulkError(typeof data?.error === "string" ? data.error : "Mise à jour impossible.");
+        return;
+      }
+      const patch = patchForWorkflow(workflow);
+      setOrders(prev => prev.map(order => selectedIds.includes(order.id)
+        ? { ...order, status: patch.status, payment_status: patch.payment_status ?? order.payment_status }
+        : order));
+      setSelectedIds([]);
+    } catch {
+      setBulkError("Mise à jour impossible.");
+    } finally {
+      setBulkBusy(false);
+    }
   }
 
   const counts = {
     all:       orders.length,
     pending:   orders.filter(o => workflowOf(o.status, o.payment_status) === "PENDING").length,
-    paid:      orders.filter(o => workflowOf(o.status, o.payment_status) === "PAID").length,
+    processing: orders.filter(o => workflowOf(o.status, o.payment_status) === "PROCESSING").length,
+    paid:      orders.filter(isPaidOpen).length,
     delivered: orders.filter(o => workflowOf(o.status, o.payment_status) === "DELIVERED").length,
-    done:      orders.filter(o => o.status === "done").length,
   };
-  const q = query.trim().toLowerCase().replace(/\s+/g, "");
-  const visibleOrders = orders.filter(order => {
+  const q = query.trim().toLowerCase();
+  const minValue = minAmount.trim() === "" ? null : Number(minAmount);
+  const maxValue = maxAmount.trim() === "" ? null : Number(maxAmount);
+  const scopedOrders = orders.filter(order => {
     const flow = workflowOf(order.status, order.payment_status);
     if (statusFilter === "pending" && flow !== "PENDING") return false;
-    if (statusFilter === "paid" && flow !== "PAID") return false;
-    if (statusFilter === "delivered" && flow !== "DELIVERED") return false;
+    if (statusFilter === "processing" && flow !== "PROCESSING") return false;
+    if (statusFilter === "paid" && !isPaidOpen(order)) return false;
+    if (statusFilter === "delivered" && !isCollected(order)) return false;
+    const amount = Number(order.total) || 0;
+    if (minValue !== null && !Number.isNaN(minValue) && amount < minValue) return false;
+    if (maxValue !== null && !Number.isNaN(maxValue) && amount > maxValue) return false;
     if (!q) return true;
-    const email = (order.client_email || "").toLowerCase();
-    const phone = (order.client_phone || "").replace(/\s+/g, "").toLowerCase();
-    return email.includes(q) || phone.includes(q) || order.id.toLowerCase().includes(q);
+    const service = SERVICE_LABEL[orderServiceKey(order)] ?? "";
+    const blob = [order.client_email, order.client_name, order.client_phone, order.id, order.summary, order.payment_method, service]
+      .join(" ")
+      .toLowerCase();
+    return blob.includes(q);
   });
+  const visibleOrders = serviceFilter === "all"
+    ? scopedOrders
+    : scopedOrders.filter(order => orderServiceKey(order) === serviceFilter);
+  const serviceRows = buildServiceRows(scopedOrders);
+  const reportOrders = orders.filter(order => !reportMonth || String(order.created_at ?? "").startsWith(reportMonth));
+  const reportRows = buildServiceRows(reportOrders);
 
-  const totalRevenue = orders.filter(o => o.status === "done").reduce((s, o) => s + (o.total ?? 0), 0);
+  const paidAmount = sumTotals(orders.filter(isPaidOpen));
+  const collectedAmount = sumTotals(orders.filter(isCollected));
+
+  const copy = SECTION_COPY[tab];
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
-
-      {/* Header */}
-      <div className="flex items-center justify-between gap-3 mb-6 sm:mb-8">
-        <div className="min-w-0">
-          <p className="text-xl sm:text-2xl font-black text-white truncate">
-            <span style={{ color: "var(--gold)" }}>Chreol</span>Empire Admin
-          </p>
-          <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>Tableau de bord</p>
-          {subscriberCount !== null && (
-            <span className="mt-2 inline-flex rounded-full px-3 py-1 text-xs font-black tabular-nums" style={{ background: "#C9A84C22", color: "var(--gold)" }}>
-              👥 {subscriberCount} inscrits
-            </span>
-          )}
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <button type="button" onClick={() => setPasswordOpen(true)} className="text-xs px-3 sm:px-4 py-2 rounded-full whitespace-nowrap active:scale-[0.96]"
-            style={{ background: "var(--bg-card)", color: "var(--gold)", border: "1px solid var(--border)", transition: "scale 150ms" }}>
-            Mot de passe
-          </button>
-          <button type="button" onClick={logout} className="text-xs px-3 sm:px-4 py-2 rounded-full whitespace-nowrap active:scale-[0.96]"
-            style={{ background: "var(--bg-card)", color: "var(--text-secondary)", border: "1px solid var(--border)", transition: "scale 150ms" }}>
-            Déconnexion
-          </button>
-        </div>
+    <AdminShell subscriberCount={subscriberCount}>
+      <div className="mb-6">
+        <h1 className="text-balance text-2xl font-black tracking-tight sm:text-3xl">{copy.title}</h1>
+        <p className="mt-1 max-w-2xl text-pretty text-sm text-white/60">{copy.text}</p>
       </div>
 
-      {/* Stats */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-8">
-        {[
-          { label: "Total commandes", value: counts.all,      color: "var(--gold)",  icon: "🛍️" },
-          { label: "En attente",       value: counts.pending,  color: "#F59E0B",      icon: "⏳" },
-          { label: "Traitées",         value: counts.done,     color: "#10B981",      icon: "✅" },
-          { label: "CA traité",        value: `${totalRevenue.toLocaleString("fr-FR")} F`, color: "#10B981", icon: "💰" },
-        ].map(s => (
-          <div key={s.label} className="rounded-2xl p-4" style={{ background: "var(--bg-card)", border: "1px solid var(--border)" }}>
-            <p className="text-2xl mb-1">{s.icon}</p>
-            <p className="text-xl font-black" style={{ color: s.color }}>{s.value}</p>
-            <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>{s.label}</p>
-          </div>
-        ))}
-      </div>
-
-      {/* Tabs */}
-      <div className="flex gap-2 mb-6 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0">
+      {tab === "orders" && (
+      <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-5">
         {([
-          { key: "orders",   label: "📋 Commandes" },
-          { key: "clients",  label: "🏆 Clients & Fidélité" },
-          { key: "offers",   label: "🎁 Offres" },
-          { key: "promo",    label: "🏷️ Codes promo" },
-          { key: "campaign", label: "📧 Campagne" },
-          { key: "report",   label: "📄 Rapport" },
-          { key: "analytics",label: "📊 Stats" },
-        ] as const).map(t => (
-          <button key={t.key} onClick={() => setTab(t.key)}
-            className="shrink-0 px-4 sm:px-5 py-2 rounded-full text-xs sm:text-sm font-bold transition-all whitespace-nowrap"
-            style={{
-              background: tab === t.key ? "var(--gold)" : "var(--bg-card)",
-              color: tab === t.key ? "#0A0A0A" : "var(--text-secondary)",
-              border: "1px solid var(--border)",
-            }}>
-            {t.label}
-          </button>
-        ))}
+          { key: "all", label: "Toutes", value: String(counts.all), hint: "sur cette liste" },
+          { key: "pending", label: "À traiter", value: String(counts.pending), hint: "paiement ou preuve" },
+          { key: "processing", label: "En cours", value: String(counts.processing), hint: "en traitement" },
+          { key: "paid", label: "Payées", value: formatFcfa(paidAmount), hint: `${counts.paid} réglées, pas livrées` },
+          { key: "delivered", label: "Encaissées", value: formatFcfa(collectedAmount), hint: `${counts.delivered} livrées` },
+        ] as const).map(card => {
+          const on = statusFilter === card.key;
+          return (
+            <button
+              key={card.key}
+              type="button"
+              onClick={() => setFilter(card.key)}
+              className="rounded-2xl p-4 text-left transition-[transform,background-color] duration-150 ease-out active:scale-[0.96]"
+              style={{
+                background: on ? "rgba(201,168,76,0.14)" : "#111111",
+                boxShadow: on
+                  ? "0 0 0 1px rgba(201,168,76,0.65), 0 12px 30px rgba(0,0,0,0.28)"
+                  : "0 0 0 1px rgba(255,255,255,0.08), 0 12px 30px rgba(0,0,0,0.22)",
+              }}
+            >
+              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-white/45">{card.label}</p>
+              <p className="mt-2 text-2xl font-black tabular-nums" style={{ color: on ? "var(--gold)" : "white" }}>{card.value}</p>
+              <p className="mt-1 text-xs tabular-nums text-white/45">{card.hint}</p>
+            </button>
+          );
+        })}
       </div>
+      )}
 
       {tab === "orders" && (
         <>
           {/* Filter */}
-          <input
-            value={query}
-            onChange={e => setQuery(e.target.value)}
-            placeholder="Rechercher par e-mail, téléphone ou ID"
-            className="w-full px-4 py-3 rounded-xl text-sm text-white outline-none mb-3"
-            style={{ background: "var(--bg-card)", border: "1px solid var(--border)" }}
-          />
-          <div className="flex gap-2 mb-4 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0">
-            {([
-              ["all", `Toutes (${counts.all})`],
-              ["pending", `En attente (${counts.pending})`],
-              ["paid", `Payées (${counts.paid})`],
-              ["delivered", `Livrées (${counts.delivered})`],
-            ] as const).map(([s, label]) => (
-              <button key={s} type="button" onClick={() => setFilter(s)}
-                className="shrink-0 px-4 py-1.5 rounded-full text-xs font-bold whitespace-nowrap active:scale-[0.96]"
-                style={{
-                  background: statusFilter === s ? "var(--gold)" : "var(--bg-elevated)",
-                  color: statusFilter === s ? "#0A0A0A" : "var(--text-secondary)",
-                  border: "1px solid var(--border)",
-                  transition: "scale 150ms",
-                }}>
-                {label}
-              </button>
-            ))}
-            <button onClick={fetchOrders} className="shrink-0 ml-auto px-4 py-1.5 rounded-full text-xs font-bold transition-opacity hover:opacity-70 whitespace-nowrap"
-              style={{ background: "var(--bg-elevated)", color: "var(--text-muted)", border: "1px solid var(--border)" }}>
-              🔄
+          <div className="mb-4 flex flex-col gap-2">
+            <div className="flex flex-col gap-2 sm:flex-row">
+            <input
+              value={query}
+              onChange={e => setQuery(e.target.value)}
+              placeholder="Nom, email, téléphone, service ou n° de commande"
+              className="min-h-11 w-full rounded-xl px-4 text-sm text-white outline-none"
+              style={{ background: "#111111", boxShadow: "0 0 0 1px rgba(255,255,255,0.08)" }}
+            />
+            <button onClick={fetchOrders} className="min-h-11 shrink-0 rounded-xl px-4 text-xs font-bold text-white/80 transition-transform duration-150 ease-out active:scale-[0.96]"
+              style={{ background: "#161616", boxShadow: "0 0 0 1px rgba(255,255,255,0.08)" }}>
+              Actualiser
             </button>
             <button onClick={() => window.open(`/api/admin/orders/export?status=${statusFilter === "delivered" ? "done" : statusFilter === "pending" ? "pending" : ""}`, "_blank")}
-              className="shrink-0 px-4 py-1.5 rounded-full text-xs font-bold transition-opacity hover:opacity-70 whitespace-nowrap"
-              style={{ background: "var(--bg-elevated)", color: "var(--text-secondary)", border: "1px solid var(--border)" }}>
-              ⬇️ CSV
+              className="min-h-11 shrink-0 rounded-xl px-4 text-xs font-bold text-black transition-transform duration-150 ease-out active:scale-[0.96]"
+              style={{ background: "var(--gold)" }}>
+              Exporter CSV
             </button>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <select
+                value={serviceFilter}
+                onChange={event => setServiceFilter(event.target.value)}
+                className="min-h-11 rounded-xl bg-[#111111] px-3 text-sm text-white outline-none"
+                style={{ boxShadow: "0 0 0 1px rgba(255,255,255,0.08)" }}
+              >
+                <option value="all">Tous les services</option>
+                {SERVICES_LIST.map(key => <option key={key} value={key}>{SERVICE_LABEL[key]}</option>)}
+              </select>
+              <input
+                type="number"
+                min="0"
+                value={minAmount}
+                onChange={event => setMinAmount(event.target.value)}
+                placeholder="Montant min (FCFA)"
+                className="min-h-11 rounded-xl bg-[#111111] px-4 text-sm text-white outline-none tabular-nums"
+                style={{ boxShadow: "0 0 0 1px rgba(255,255,255,0.08)" }}
+              />
+              <input
+                type="number"
+                min="0"
+                value={maxAmount}
+                onChange={event => setMaxAmount(event.target.value)}
+                placeholder="Montant max (FCFA)"
+                className="min-h-11 rounded-xl bg-[#111111] px-4 text-sm text-white outline-none tabular-nums"
+                style={{ boxShadow: "0 0 0 1px rgba(255,255,255,0.08)" }}
+              />
+            </div>
           </div>
+
+          <ServiceBreakdown rows={serviceRows} active={serviceFilter} onPick={setServiceFilter} />
+
+          {selectedIds.length > 0 && (
+            <div className="mb-4 flex flex-col gap-3 rounded-2xl bg-[#111111] p-4" style={{ boxShadow: "0 0 0 1px rgba(201,168,76,0.35)" }}>
+              <p className="text-sm font-black tabular-nums text-[var(--gold)]">{selectedIds.length} commande{selectedIds.length > 1 ? "s" : ""} sélectionnée{selectedIds.length > 1 ? "s" : ""}</p>
+              <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
+                <select
+                  value={bulkWorkflow}
+                  onChange={event => setBulkWorkflow(event.target.value as OrderWorkflow)}
+                  className="min-h-11 rounded-xl bg-black px-3 text-sm text-white outline-none"
+                  style={{ boxShadow: "0 0 0 1px rgba(255,255,255,0.08)" }}
+                >
+                  {(Object.keys(BULK_LABEL) as OrderWorkflow[]).map(key => (
+                    <option key={key} value={key}>{BULK_LABEL[key]}</option>
+                  ))}
+                </select>
+                <button type="button" disabled={bulkBusy} onClick={() => applyBulk(bulkWorkflow)} className="min-h-11 rounded-xl bg-[var(--gold)] px-4 text-xs font-black text-black transition-transform duration-150 ease-out active:scale-[0.96] disabled:opacity-50">
+                  {bulkBusy ? "Mise à jour..." : "Modifier"}
+                </button>
+                <button type="button" disabled={bulkBusy} onClick={() => applyBulk("PROCESSING")} className="min-h-11 rounded-xl px-4 text-xs font-bold text-[var(--gold)] transition-transform duration-150 ease-out active:scale-[0.96] disabled:opacity-50" style={{ boxShadow: "0 0 0 1px rgba(201,168,76,0.45)" }}>
+                  En cours de traitement
+                </button>
+                <button type="button" disabled={bulkBusy} onClick={() => applyBulk("DELIVERED")} className="min-h-11 rounded-xl px-4 text-xs font-bold text-white transition-transform duration-150 ease-out active:scale-[0.96] disabled:opacity-50" style={{ background: "#059669" }}>
+                  Livrée
+                </button>
+                <button type="button" disabled={bulkBusy} onClick={() => applyBulk("CANCELLED")} className="min-h-11 rounded-xl px-4 text-xs font-bold text-white transition-transform duration-150 ease-out active:scale-[0.96] disabled:opacity-50" style={{ background: "#DC2626" }}>
+                  Annuler
+                </button>
+                <button type="button" disabled={bulkBusy} onClick={deleteSelected} className="min-h-11 rounded-xl px-4 text-xs font-bold text-white transition-transform duration-150 ease-out active:scale-[0.96] disabled:opacity-50" style={{ background: "#991B1B" }}>
+                  Supprimer la sélection
+                </button>
+                <button type="button" onClick={() => setSelectedIds([])} className="min-h-11 rounded-xl px-4 text-xs font-bold text-white/60 transition-transform duration-150 ease-out active:scale-[0.96]">
+                  Effacer
+                </button>
+              </div>
+              {bulkError && <p className="text-xs text-red-400">{bulkError}</p>}
+            </div>
+          )}
 
           {/* Orders list */}
           {loading ? (
@@ -401,11 +603,26 @@ export default function AdminPage() {
             </div>
           ) : (
             <div className="flex flex-col gap-3">
+              <label className="flex min-h-10 w-fit items-center gap-3 px-1 text-xs font-bold text-white/70">
+                <input
+                  type="checkbox"
+                  checked={visibleOrders.every(order => selectedIds.includes(order.id))}
+                  onChange={() => {
+                    const ids = visibleOrders.map(order => order.id);
+                    const allOn = ids.every(id => selectedIds.includes(id));
+                    setSelectedIds(allOn ? selectedIds.filter(id => !ids.includes(id)) : [...new Set([...selectedIds, ...ids])]);
+                  }}
+                  className="h-4 w-4 accent-[var(--gold)]"
+                />
+                Sélectionner les commandes affichées
+              </label>
               {visibleOrders.map(order => {
                 const flow = workflowOf(order.status, order.payment_status);
                 const st = flow === "PAID"
                   ? { label: "Payée", color: "#1D4ED8", bg: "#DBEAFE" }
-                  : flow === "DELIVERED"
+                  : flow === "PROCESSING"
+                    ? { label: "En cours", color: "#C9A84C", bg: "#C9A84C22" }
+                    : flow === "DELIVERED"
                     ? { label: "Livrée", color: "#10B981", bg: "#D1FAE5" }
                     : flow === "CANCELLED"
                       ? STATUS_LABEL.cancelled
@@ -416,6 +633,15 @@ export default function AdminPage() {
                     style={{ background: "var(--bg-card)", border: "1px solid var(--border)" }}>
                     {/* Row */}
                     <div className="flex items-center gap-3 p-4 cursor-pointer" onClick={() => setExpandedId(expanded ? null : order.id)}>
+                      <label className="flex h-10 w-10 shrink-0 items-center justify-center" onClick={event => event.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          checked={selectedIds.includes(order.id)}
+                          onChange={() => setSelectedIds(prev => prev.includes(order.id) ? prev.filter(id => id !== order.id) : [...prev, order.id])}
+                          aria-label={`Sélectionner ${order.id.slice(-8).toUpperCase()}`}
+                          className="h-4 w-4 accent-[var(--gold)]"
+                        />
+                      </label>
                       {/* Status */}
                       <span className="text-xs font-black px-2 py-1 rounded-full shrink-0"
                         style={{ background: st.bg, color: st.color }}>
@@ -428,6 +654,7 @@ export default function AdminPage() {
                           <p className="text-xs font-bold" style={{ color: "var(--gold)" }}>
                             {order.total?.toLocaleString("fr-FR")} FCFA
                           </p>
+                          <p className="text-xs" style={{ color: "var(--text-muted)" }}>{SERVICE_LABEL[orderServiceKey(order)]}</p>
                           <p className="text-xs" style={{ color: "var(--text-muted)" }}>{order.payment_method}</p>
                         </div>
                         <p className="text-xs truncate mt-0.5" style={{ color: "var(--text-secondary)" }}>
@@ -479,7 +706,7 @@ export default function AdminPage() {
                         )}
 
                         {/* Actions */}
-                        {order.status === "pending" && (
+                        {(order.status === "pending" || order.status === "processing") && (
                           <div className="flex gap-2 pt-1">
                             <button onClick={() => updateStatus(order.id, "done")}
                               disabled={actionId === order.id}
@@ -503,7 +730,7 @@ export default function AdminPage() {
                             )}
                           </div>
                         )}
-                        {order.status !== "pending" && (
+                        {order.status !== "pending" && order.status !== "processing" && (
                           <p className="text-xs text-center py-1" style={{ color: "var(--text-muted)" }}>
                             Commande {order.status === "done" ? "traitée ✅" : "annulée ❌"}
                           </p>
@@ -629,6 +856,7 @@ export default function AdminPage() {
 
       {tab === "report" && (
         <div className="flex flex-col gap-5">
+          <ServiceBreakdown rows={reportRows} />
           <div className="rounded-2xl p-5" style={{ background: "var(--bg-card)", border: "1px solid var(--border)" }}>
             <p className="font-black text-white mb-1">📄 Export des commandes</p>
             <p className="text-xs mb-4" style={{ color: "var(--text-muted)" }}>
@@ -1104,7 +1332,14 @@ export default function AdminPage() {
               }}
         />
       )}
-      {passwordOpen && <PasswordModal onClose={() => setPasswordOpen(false)} />}
-    </div>
+    </AdminShell>
+  );
+}
+
+export default function AdminPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-[#070707]" />}>
+      <AdminDashboard />
+    </Suspense>
   );
 }

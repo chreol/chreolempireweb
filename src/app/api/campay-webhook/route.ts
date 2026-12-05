@@ -1,6 +1,7 @@
 export const runtime = "edge";
 
 import { resolveOperatorMethod } from "@/lib/services";
+import { insertOrderWithMargin } from "@/lib/orderMargin";
 
 interface CampayWebhookBody {
   reference: string;
@@ -95,22 +96,19 @@ async function upsertOrder(body: CampayWebhookBody, serviceId: string, clientPho
 
   // Sinon (checkout direct) : INSERT nouvel ordre
   const id = `${Date.now()}-${crypto.randomUUID().slice(0, 8)}`;
-  const res = await fetch(`${url}/rest/v1/orders`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", apikey: key, Authorization: `Bearer ${key}`, Prefer: "return=minimal" },
-    body: JSON.stringify({
-      id,
-      type: "achat",
-      summary: `${serviceId} — ${body.amount} XAF via ${operatorLabel} (${clientPhone})${productCode ? ` — ${productCode}` : ""}`,
-      total: parseInt(body.amount, 10),
-      payment_method: operatorLabel,
-      item_count: 1,
-      client_name: clientPhone,
-      client_city: "Douala",
-      ...patch,
-    }),
-  });
-  console.log(`[campay-webhook] Supabase INSERT → ${res.status}`);
+  const saved = await insertOrderWithMargin(url, key, {
+    id,
+    type: "achat",
+    summary: `${serviceId} — ${body.amount} XAF via ${operatorLabel} (${clientPhone})${productCode ? ` — ${productCode}` : ""}`,
+    total: parseInt(body.amount, 10),
+    payment_method: operatorLabel,
+    item_count: 1,
+    client_name: clientPhone,
+    client_city: "Douala",
+    ...patch,
+    details: { ...patch.details, service: serviceId },
+  }, serviceId);
+  console.log(`[campay-webhook] Supabase INSERT → ${saved ? 201 : 502}`);
 }
 
 async function fetchOrderForEmail(orderId: string): Promise<{ client_name?: string; client_email?: string; summary?: string } | null> {

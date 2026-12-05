@@ -9,6 +9,7 @@ import { HistoryProvider } from "@/contexts/HistoryContext";
 import { ToastProvider } from "@/components/Toast";
 import Providers from "@/components/Providers";
 import Navbar from "@/components/Navbar";
+import ShopChrome from "@/components/ShopChrome";
 import RateTicker from "@/components/RateTicker";
 import PromoBanner from "@/components/PromoBanner";
 import WASupport from "@/components/WASupport";
@@ -157,17 +158,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <ToastProvider>
         <HistoryProvider>
         <CartProvider>
-          <div className="sticky top-0 z-50">
-            <RateTicker />
-            <PromoBanner />
-            <Navbar />
-          </div>
-          <main className="flex-1 pb-[72px] sm:pb-0">{children}</main>
-          <MobileWACTA />
-          <GoogleMerchantWidget />
-
-          {/* Footer */}
-          <footer style={{ background: "var(--bg-secondary)", borderTop: "1px solid var(--border)" }} className="mt-16">
+          <ShopChrome
+            header={<><RateTicker /><PromoBanner /><Navbar /></>}
+            extras={<><MobileWACTA /><GoogleMerchantWidget /></>}
+            footer={<footer style={{ background: "var(--bg-secondary)", borderTop: "1px solid var(--border)" }} className="mt-16">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-12 py-12">
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-8">
                 {/* Brand */}
@@ -327,7 +321,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 </div>
               </div>
             </div>
-          </footer>
+          </footer>}
+          >
+            {children}
+          </ShopChrome>
         </CartProvider>
         </HistoryProvider>
         </ToastProvider>

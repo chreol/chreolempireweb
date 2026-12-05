@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { getAdminSecret, verifyAdminToken } from "@/lib/adminAuth";
 import { patchForWorkflow, type OrderWorkflow } from "@/lib/orderWorkflow";
+import { readAmount } from "@/lib/orderMargin";
 
 export const runtime = "edge";
 
@@ -52,18 +53,28 @@ export async function PATCH(req: NextRequest): Promise<Response> {
   if (!url) return Response.json({ error: "Supabase non configuré" }, { status: 503 });
 
   const body = await req.json();
-  const { id, status, workflow, internalNote } = body as {
+  const { id, ids, status, workflow, internalNote, cost } = body as {
     id?: string;
+    ids?: string[];
     status?: string;
     workflow?: string;
     internalNote?: string;
+    cost?: number | string;
   };
-  if (!id) return Response.json({ error: "id requis" }, { status: 400 });
+  const targets = (Array.isArray(ids) ? ids : [])
+    .concat(id ? [id] : [])
+    .map(value => value.trim())
+    .filter((value, index, list) => /^[A-Za-z0-9_-]{8,80}$/.test(value) && list.indexOf(value) === index);
+  if (targets.length === 0) return Response.json({ error: "id requis" }, { status: 400 });
+  if (targets.length > 100) return Response.json({ error: "100 commandes maximum" }, { status: 400 });
+  if (targets.length > 1 && typeof internalNote === "string") {
+    return Response.json({ error: "La note se modifie commande par commande." }, { status: 400 });
+  }
 
   const patch: Record<string, unknown> = {};
-  const allowedStatus = new Set(["pending", "done", "cancelled"]);
+  const allowedStatus = new Set(["pending", "processing", "done", "cancelled"]);
   if (workflow) {
-    const known = ["PENDING", "PAID", "DELIVERED", "CANCELLED"];
+    const known = ["PENDING", "PROCESSING", "PAID", "DELIVERED", "CANCELLED"];
     if (!known.includes(workflow)) return Response.json({ error: "Statut inconnu" }, { status: 400 });
     Object.assign(patch, patchForWorkflow(workflow as OrderWorkflow));
   } else if (status) {
@@ -71,9 +82,32 @@ export async function PATCH(req: NextRequest): Promise<Response> {
     patch.status = status;
   }
 
+  if (cost !== undefined && cost !== null && String(cost).trim() !== "") {
+    if (targets.length !== 1) return Response.json({ error: "Le coût se modifie commande par commande." }, { status: 400 });
+    const realCost = readAmount(cost);
+    if (realCost === null || realCost < 0) return Response.json({ error: "Coût invalide." }, { status: 400 });
+    const current = await fetch(
+      `${url}/rest/v1/orders?id=eq.${encodeURIComponent(targets[0])}&select=total,details&limit=1`,
+      { headers: sbHeaders(false), cache: "no-store" },
+    );
+    if (!current.ok) return Response.json({ error: "Commande introuvable" }, { status: 502 });
+    const rows = await current.json();
+    if (!Array.isArray(rows) || !rows[0]) return Response.json({ error: "Commande introuvable" }, { status: 404 });
+    const total = Number(rows[0].total) || 0;
+    const profit = Math.round((total - realCost) * 100) / 100;
+    let details: Record<string, unknown> = {};
+    const raw = rows[0]?.details;
+    if (typeof raw === "string") {
+      try { details = JSON.parse(raw) as Record<string, unknown>; } catch { details = {}; }
+    } else if (raw && typeof raw === "object") details = raw as Record<string, unknown>;
+    patch.cost = realCost;
+    patch.profit = profit;
+    patch.details = { ...details, cost: realCost, profit };
+  }
+
   if (typeof internalNote === "string") {
     const current = await fetch(
-      `${url}/rest/v1/orders?id=eq.${encodeURIComponent(id)}&select=details&limit=1`,
+      `${url}/rest/v1/orders?id=eq.${encodeURIComponent(targets[0])}&select=details&limit=1`,
       { headers: sbHeaders(false), cache: "no-store" },
     );
     if (!current.ok) return Response.json({ error: "Note non enregistrée" }, { status: 502 });
@@ -93,11 +127,26 @@ export async function PATCH(req: NextRequest): Promise<Response> {
     return Response.json({ error: "Aucune modification" }, { status: 400 });
   }
 
-  const res = await fetch(`${url}/rest/v1/orders?id=eq.${encodeURIComponent(id)}`, {
+  const filter = targets.length === 1
+    ? `id=eq.${encodeURIComponent(targets[0])}`
+    : `id=in.(${targets.map(value => encodeURIComponent(value)).join(",")})`;
+  let res = await fetch(`${url}/rest/v1/orders?${filter}`, {
     method: "PATCH",
     headers: { ...sbHeaders(true), Prefer: "return=minimal" },
     body: JSON.stringify(patch),
   });
+  if (!res.ok && (patch.cost !== undefined || patch.profit !== undefined)) {
+    const detail = await res.text();
+    if (/cost|profit|PGRST204|schema cache/i.test(detail)) {
+      const { cost: _cost, profit: _profit, ...withoutColumns } = patch;
+      res = await fetch(`${url}/rest/v1/orders?${filter}`, {
+        method: "PATCH",
+        headers: { ...sbHeaders(true), Prefer: "return=minimal" },
+        body: JSON.stringify(withoutColumns),
+      });
+    }
+  }
 
-  return new Response(null, { status: res.ok ? 204 : 502 });
+  if (!res.ok) return Response.json({ error: "Mise à jour impossible" }, { status: 502 });
+  return Response.json({ ok: true, updated: targets.length, profit: patch.profit ?? null });
 }

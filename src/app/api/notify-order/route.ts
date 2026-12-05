@@ -4,6 +4,7 @@ import { isAuthorizedInternal, unauthorized } from "@/lib/internalAuth";
 import { normalizeOrderPhone, toWhatsAppNumber } from "@/lib/cmPhone";
 import { CONTACT, ORANGE_MONEY_COMMERCE, MTN_MONEY, collectionFee } from "@/lib/services";
 import { authoritativeUnitPrice } from "@/config/promoConfig";
+import { insertOrderWithMargin } from "@/lib/orderMargin";
 
 /** Base absolue des images utilisées dans les emails (les clients mail n'acceptent pas les chemins relatifs). */
 const EMAIL_ASSET_BASE = "https://shop.chreolempire.com";
@@ -1041,41 +1042,32 @@ async function saveOrderToSupabase(p: NotifyPayload): Promise<void> {
   const summary = p.items.map(i => `${i.name} ×${i.qty}`).join(", ");
   const service = p.sourceUrl?.split("/").filter(Boolean).pop() ?? "whatsapp";
 
-  await fetch(`${url}/rest/v1/orders`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      apikey: key,
-      Authorization: `Bearer ${key}`,
-      Prefer: "return=minimal",
+  await insertOrderWithMargin(url, key, {
+    id:             p.orderId,
+    type:           "achat",
+    summary,
+    total:          p.total,
+    payment_method: p.paymentMethod,
+    item_count:     p.items.length,
+    client_name:    p.clientName,
+    client_email:   p.clientEmail,
+    client_phone:   p.clientPhone,
+    client_city:    "Douala",
+    status:         "pending",
+    payment_status: "manual",
+    payment_auto:   false,
+    details: {
+      service,
+      sourceUrl: p.sourceUrl ?? null,
+      items: p.items,
+      commission: p.commission ?? 0,
+      cryptoWallet: p.cryptoWallet ?? null,
+      cryptoNetwork: p.cryptoNetwork ?? null,
+      paypalEmail: CONTACT.paypalEmail,
+      payoutTarget: p.payoutTarget ?? null,
+      userId: p.userId ?? null,
     },
-    body: JSON.stringify({
-      id:             p.orderId,
-      type:           "achat",
-      summary,
-      total:          p.total,
-      payment_method: p.paymentMethod,
-      item_count:     p.items.length,
-      client_name:    p.clientName,
-      client_email:   p.clientEmail,
-      client_phone:   p.clientPhone,
-      client_city:    "Douala",
-      status:         "pending",
-      payment_status: "manual",
-      payment_auto:   false,
-      details: {
-        service,
-        sourceUrl: p.sourceUrl ?? null,
-        items: p.items,
-        commission: p.commission ?? 0,
-        cryptoWallet: p.cryptoWallet ?? null,
-        cryptoNetwork: p.cryptoNetwork ?? null,
-        paypalEmail: CONTACT.paypalEmail,
-        payoutTarget: p.payoutTarget ?? null,
-        userId: p.userId ?? null,
-      },
-    }),
-  }).catch(() => {});
+  }, service).catch(() => {});
 }
 
 // ── Route handler ─────────────────────────────────────────────────────────────

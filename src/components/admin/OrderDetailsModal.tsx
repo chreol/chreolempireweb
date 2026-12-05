@@ -15,11 +15,14 @@ export interface AdminOrderView {
   status: string;
   payment_status?: string | null;
   created_at: string;
+  cost?: number | null;
+  profit?: number | null;
   details?: unknown;
 }
 
 const OPTIONS: { value: OrderWorkflow; label: string }[] = [
   { value: "PENDING", label: "En attente" },
+  { value: "PROCESSING", label: "En cours de traitement" },
   { value: "PAID", label: "Payée" },
   { value: "DELIVERED", label: "Livrée" },
   { value: "CANCELLED", label: "Annulée" },
@@ -45,6 +48,8 @@ export default function OrderDetailsModal({
   const details = useMemo(() => asRecord(order.details), [order.details]);
   const items = Array.isArray(details.items) ? details.items : [];
   const sourceUrl = typeof details.sourceUrl === "string" ? details.sourceUrl : "";
+  const storedCost = order.cost ?? details.cost;
+  const [cost, setCost] = useState(storedCost === undefined || storedCost === null ? "" : String(storedCost));
   const [note, setNote] = useState(typeof details.internalNote === "string" ? details.internalNote : "");
   const [cancelReason, setCancelReason] = useState(typeof details.cancelReason === "string" ? details.cancelReason : "");
   const [workflow, setWorkflow] = useState<OrderWorkflow>(workflowOf(order.status, order.payment_status));
@@ -83,11 +88,42 @@ export default function OrderDetailsModal({
         return;
       }
       const patch = patchForWorkflow(next);
-      onUpdated({ ...order, status: patch.status, payment_status: patch.payment_status });
+      onUpdated({ ...order, status: patch.status, payment_status: patch.payment_status ?? order.payment_status });
       notify("Statut mis à jour.", true);
     } catch {
       setError("Statut non mis à jour.");
       setToast({ text: "Statut non mis à jour.", ok: false });
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function saveCost() {
+    const value = Number(cost);
+    if (!Number.isFinite(value) || value < 0) {
+      notify("Indiquez un coût réel en FCFA.", false);
+      return;
+    }
+    setBusy("cost");
+    setError("");
+    setMessage("");
+    try {
+      const res = await fetch("/api/admin/orders", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: order.id, cost: value }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        notify(typeof data?.error === "string" ? data.error : "Coût non enregistré.", false);
+        return;
+      }
+      const profit = Number(order.total || 0) - value;
+      const nextDetails = { ...details, cost: value, profit };
+      onUpdated({ ...order, cost: value, profit, details: nextDetails });
+      notify("Coût réel enregistré. Le bénéfice a été recalculé.", true);
+    } catch {
+      notify("Coût non enregistré.", false);
     } finally {
       setBusy("");
     }
@@ -226,6 +262,34 @@ export default function OrderDetailsModal({
           />
         </label>
       )}
+
+      <label className="block mt-4 text-xs font-bold" style={{ color: "var(--text-muted)" }} htmlFor="real-cost">
+        COÛT RÉEL (FCFA)
+        <input
+          id="real-cost"
+          type="number"
+          min="0"
+          value={cost}
+          onChange={event => setCost(event.target.value)}
+          placeholder="Coût réel payé au fournisseur"
+          className="mt-1 min-h-11 w-full rounded-xl px-4 text-sm text-white outline-none tabular-nums"
+          style={{ background: "var(--bg-elevated)", border: "1px solid var(--border)" }}
+        />
+      </label>
+      <p className="mt-2 text-xs tabular-nums" style={{ color: "var(--text-muted)" }}>
+        Bénéfice : {Number.isFinite(Number(cost)) && cost !== ""
+          ? `${(Number(order.total || 0) - Number(cost)).toLocaleString("fr-FR")} FCFA`
+          : "—"}
+      </p>
+      <button
+        type="button"
+        onClick={saveCost}
+        disabled={busy === "cost"}
+        className="mt-2 min-h-11 w-full rounded-xl text-sm font-black text-black transition-transform duration-150 ease-out active:scale-[0.96] disabled:opacity-50"
+        style={{ background: "var(--gold)" }}
+      >
+        {busy === "cost" ? "Enregistrement..." : "Enregistrer le coût réel"}
+      </button>
 
       <label className="block mt-4 text-xs font-bold" style={{ color: "var(--text-muted)" }}>
         NOTE INTERNE
