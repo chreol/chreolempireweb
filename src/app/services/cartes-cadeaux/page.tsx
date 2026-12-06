@@ -235,7 +235,7 @@ export default function CartesCadeauxPage() {
             <div className="rounded-2xl p-4 mb-4" style={{ background: "#E8232A12", border: "1px solid #E8232A44" }}>
               <p className="text-sm font-black text-white">🎮 Tarifs Roblox et Robux</p>
               <p className="text-xs mt-1" style={{ color: "var(--text-secondary)" }}>
-                Choisissez une carte cadeau Roblox ou un montant de Robux pour afficher son tarif en FCFA.
+                50 Robux sont disponibles à 1 400 FCFA. Les autres montants Roblox restent affichés à leur tarif.
               </p>
             </div>
           )}

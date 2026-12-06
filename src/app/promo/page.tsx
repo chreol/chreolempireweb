@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { track } from "@vercel/analytics";
-import { PROMOS, type Promo } from "@/lib/promos";
+import { PROMOS, promoStillLive, type Promo } from "@/lib/promos";
 import { CONTACT, GIFT_CARDS, giftOfferOutOfStock } from "@/lib/services";
 import { GIFT_PROMOS, PROMO_END_DATE, applyGiftPromo, isPromoActive } from "@/config/promoConfig";
 import type { PublishedCode } from "@/lib/publishedCatalog";
@@ -224,12 +224,9 @@ export default function PromoPage() {
     return () => { cancelled = true; };
   }, []);
 
-  const catalogPromos = PROMOS.filter(p => {
-    const expired = p.expiresAt ? new Date(p.expiresAt) < new Date() : false;
-    const soldOut = p.remaining !== null && p.remaining === 0;
-    return !expired && !soldOut;
-  });
-  const activePromos = [...published, ...catalogPromos.filter((item) => !published.some((offer) => offer.id === item.id))];
+  const livePublished = published.filter((promo) => promoStillLive(promo, now));
+  const catalogPromos = PROMOS.filter((promo) => promoStillLive(promo, now));
+  const activePromos = [...livePublished, ...catalogPromos.filter((item) => !livePublished.some((offer) => offer.id === item.id))];
   const pastPromos = PROMOS.filter(p => !activePromos.includes(p));
 
   return (
@@ -356,11 +353,11 @@ export default function PromoPage() {
         </div>
       )}
 
-      {codes.length > 0 && (
+      {codes.filter((code) => !code.expiresAt || new Date(code.expiresAt).getTime() > now).length > 0 && (
         <div className="mb-12">
           <h2 className="text-xl font-black text-white mb-4">Codes promo</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {codes.map((code) => (
+            {codes.filter((code) => !code.expiresAt || new Date(code.expiresAt).getTime() > now).map((code) => (
               <article key={code.code} className="rounded-2xl p-5" style={{ background: "var(--bg-card)", border: "1px solid var(--border-strong)" }}>
                 <p className="text-xs font-black" style={{ color: "var(--gold)" }}>
                   {code.type === "percent" ? `-${code.value}%` : `-${code.value.toLocaleString("fr-FR")} FCFA`}

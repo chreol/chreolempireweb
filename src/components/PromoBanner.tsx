@@ -1,112 +1,114 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import { PROMOS, type Promo } from "@/lib/promos";
-import { PROMO_END_DATE, isPromoActive } from "@/config/promoConfig";
+import { PROMOS, promoStillLive, type Promo } from "@/lib/promos";
+import type { PublishedCode } from "@/lib/publishedCatalog";
 
 const DISMISS_KEY = "promo_banner_dismissed";
 
+type Slide = { id: string; label: string; endsAt: number | null };
+
+function slidesFrom(offers: Promo[], codes: PublishedCode[], now: number): Slide[] {
+  const offerSlides = offers.filter((promo) => promoStillLive(promo, now)).map((promo) => ({
+    id: promo.id,
+    label: `${promo.badge} ${promo.title} — ${promo.promoPrice.toLocaleString("fr-FR")} ${promo.currency}`,
+    endsAt: promo.expiresAt ? new Date(promo.expiresAt).getTime() : null,
+  }));
+  const codeSlides = codes.filter((code) => !code.expiresAt || new Date(code.expiresAt).getTime() > now).map((code) => ({
+    id: code.code,
+    label: code.type === "percent"
+      ? `Code ${code.code} — -${code.value}%`
+      : `Code ${code.code} — -${code.value.toLocaleString("fr-FR")} FCFA`,
+    endsAt: code.expiresAt ? new Date(code.expiresAt).getTime() : null,
+  }));
+  const catalog = PROMOS.filter((promo) => promoStillLive(promo, now)).map((promo) => ({
+    id: promo.id,
+    label: `${promo.badge} ${promo.title} — ${promo.promoPrice.toLocaleString("fr-FR")} ${promo.currency}`,
+    endsAt: promo.expiresAt ? new Date(promo.expiresAt).getTime() : null,
+  }));
+  const seen = new Set<string>();
+  return [...offerSlides, ...codeSlides, ...catalog].filter((slide) => {
+    if (seen.has(slide.id)) return false;
+    seen.add(slide.id);
+    return true;
+  });
+}
+
 export default function PromoBanner() {
   const [visible, setVisible] = useState(false);
-  const [countdown, setCountdown] = useState("");
-  const [published, setPublished] = useState<Promo | null>(null);
+  const [offers, setOffers] = useState<Promo[]>([]);
+  const [codes, setCodes] = useState<PublishedCode[]>([]);
+  const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/catalog", { cache: "no-store" })
-      .then((res) => res.json())
-      .then((data) => {
-        const offer = Array.isArray(data?.offers) ? data.offers[0] : null;
-        if (!cancelled && offer?.title) setPublished(offer as Promo);
-      })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, []);
-
-  const fallback = PROMOS.find(p => {
-    const expired = p.expiresAt ? new Date(p.expiresAt).getTime() < Date.now() : false;
-    const soldOut = p.remaining !== null && p.remaining === 0;
-    return !expired && !soldOut;
-  }) ?? PROMOS[0] ?? null;
-  const promo = published ?? fallback;
-
-  const live = Boolean(published);
-  const dismissId = published ? `offer:${published.id}` : "campaign";
-  const countdownTarget = published?.expiresAt
-    ? new Date(published.expiresAt).getTime()
-    : live
-      ? 0
-      : PROMO_END_DATE.getTime();
-
-  const formatCountdown = useCallback((target: number) => {
-    const diff = target - Date.now();
-    if (diff <= 0) return "";
-    const d = Math.floor(diff / 86_400_000);
-    const h = Math.floor((diff % 86_400_000) / 3_600_000);
-    const m = Math.floor((diff % 3_600_000) / 60_000);
-    const s = Math.floor((diff % 60_000) / 1_000);
-    const clock = `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-    return d > 0 ? `${d}j ${clock}` : clock;
-  }, []);
-
-  useEffect(() => {
-    if (!live && !isPromoActive()) return;
-    if (sessionStorage.getItem(DISMISS_KEY) === dismissId) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- affichage différé après lecture de sessionStorage
-    setVisible(true);
-  }, [live, dismissId]);
-
-  useEffect(() => {
-    if (!countdownTarget) {
-      setCountdown("");
-      return;
-    }
-    const tick = () => {
-      const next = formatCountdown(countdownTarget);
-      setCountdown(next);
-      if (!next && !live) setVisible(false);
+    const load = () => {
+      fetch("/api/catalog", { cache: "no-store" })
+        .then((res) => res.json())
+        .then((data) => {
+          if (cancelled) return;
+          setOffers(Array.isArray(data?.offers) ? data.offers : []);
+          setCodes(Array.isArray(data?.codes) ? data.codes : []);
+        })
+        .catch(() => {});
     };
-    tick();
-    const id = setInterval(tick, 1000);
-    return () => clearInterval(id);
-  }, [countdownTarget, formatCountdown, live]);
+    load();
+    const refresh = window.setInterval(load, 15000);
+    const clock = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(refresh);
+      window.clearInterval(clock);
+    };
+  }, []);
 
-  function dismiss() {
-    sessionStorage.setItem(DISMISS_KEY, dismissId);
-    setVisible(false);
-  }
+  const slides = slidesFrom(offers, codes, now);
 
-  if (!visible || !promo || (!live && !isPromoActive())) return null;
+  useEffect(() => {
+    if (slides.length === 0) return;
+    if (sessionStorage.getItem(DISMISS_KEY) === "strip") return;
+    setVisible(true);
+  }, [slides.length]);
+
+  if (!visible || slides.length === 0) return null;
+  const loop = [...slides, ...slides];
 
   return (
-    <div
-      role="banner"
-      className="flex items-center justify-between gap-2 px-4 py-2 text-xs font-bold select-none"
-      style={{ background: promo.badgeColor, color: "#000" }}
-    >
-      <div className="flex items-center gap-2 flex-1 min-w-0 justify-center flex-wrap">
-        <span>{promo.badge}</span>
-        <span className="truncate">{promo.title} — {promo.promoPrice.toLocaleString("fr-FR")} {promo.currency}</span>
-        {countdown && (
-          <span className="font-black tabular-nums px-2 py-0.5 rounded-full text-[10px]"
-            style={{ background: "rgba(0,0,0,0.18)" }}>
-            ⏱ {countdown}
-          </span>
-        )}
-        <Link href="/promo"
-          className="shrink-0 rounded-full px-3 py-1 text-[11px] font-black whitespace-nowrap transition-[opacity,transform] duration-150 ease-out hover:opacity-85 active:scale-[0.96]"
-          style={{ background: "#0A0A0A", color: "#FFFFFF" }}>
-          Voir la promo
-        </Link>
+    <div role="banner" className="flex items-center gap-2 px-3 py-2 text-xs font-bold" style={{ background: "#C9A84C", color: "#0A0A0A" }}>
+      <div className="min-w-0 flex-1 overflow-hidden">
+        <div className="promo-ltr flex w-max items-center gap-8">
+          {loop.map((slide, index) => {
+            const left = slide.endsAt ? Math.max(0, slide.endsAt - now) : 0;
+            const clock = slide.endsAt
+              ? `${Math.floor(left / 86_400_000)}j ${String(Math.floor((left % 86_400_000) / 3_600_000)).padStart(2, "0")}:${String(Math.floor((left % 3_600_000) / 60_000)).padStart(2, "0")}:${String(Math.floor((left % 60_000) / 1000)).padStart(2, "0")}`
+              : "";
+            return (
+              <span key={`${slide.id}-${index}`} className="inline-flex items-center gap-2 whitespace-nowrap">
+                <span>{slide.label}</span>
+                {clock && <span className="tabular-nums">{clock}</span>}
+              </span>
+            );
+          })}
+        </div>
       </div>
+      <Link href="/promo" className="inline-flex min-h-10 shrink-0 items-center rounded-full px-3 text-[11px] font-black text-white transition-transform duration-150 ease-out active:scale-[0.96]" style={{ background: "#0A0A0A" }}>
+        Voir
+      </Link>
       <button
-        onClick={dismiss}
-        aria-label="Fermer la bannière"
-        className="shrink-0 w-5 h-5 flex items-center justify-center rounded-full transition-opacity hover:opacity-60"
-        style={{ background: "rgba(0,0,0,0.15)" }}>
+        type="button"
+        onClick={() => { sessionStorage.setItem(DISMISS_KEY, "strip"); setVisible(false); }}
+        aria-label="Fermer les promotions"
+        className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-transform duration-150 ease-out active:scale-[0.96]"
+        style={{ background: "rgba(0,0,0,0.12)" }}
+      >
         ×
       </button>
+      <style>{`
+        @keyframes promo-ltr { from { transform: translateX(-50%); } to { transform: translateX(0); } }
+        .promo-ltr { animation: promo-ltr 32s linear infinite; }
+        @media (prefers-reduced-motion: reduce) { .promo-ltr { animation: none; } }
+      `}</style>
     </div>
   );
 }

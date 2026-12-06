@@ -182,6 +182,7 @@ export const GIFT_CARDS = [
   {
     id: "robux", name: "Robux", image: IMAGES.robux, color: "#E8232A", tier: "robux" as const,
     amounts: [
+      { label: "50 Robux",    price: 1400 },
       { label: "100 Robux",   price: 2500 },
       { label: "200 Robux",   price: 3500 },
       { label: "400 Robux",   price: 5500 },

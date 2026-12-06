@@ -81,7 +81,7 @@ export default function AdminStockPage() {
 
       {!configured && (
         <p className="mb-4 rounded-2xl px-4 py-3 text-sm text-amber-200" style={{ background: "rgba(201,168,76,0.12)", boxShadow: "0 0 0 1px rgba(201,168,76,0.35)" }}>
-          Ajoutez <span className="font-mono">CONTABO_DATABASE_URL</span> dans les variables d&apos;environnement pour ouvrir la base.
+          Renseignez <span className="font-mono">CONTABO_DATABASE_URL</span> ou les champs <span className="font-mono">MYSQL_HOST</span>, <span className="font-mono">MYSQL_USERNAME</span>, <span className="font-mono">MYSQL_PASSWORD</span> et <span className="font-mono">MYSQL_DATABASE</span>.
         </p>
       )}
       {error && <p className="mb-4 text-sm text-red-300">{error}</p>}

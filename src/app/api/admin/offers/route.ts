@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { getAdminSecret, verifyAdminToken } from "@/lib/adminAuth";
+import { publishPromosToGithub } from "@/lib/githubPromoPublish";
 
 export const runtime = "edge";
 
@@ -60,6 +61,9 @@ export async function POST(req: NextRequest): Promise<Response> {
     headers: { ...SB_HEADERS(key), Prefer: "return=representation" },
     body: JSON.stringify(offer),
   });
+  if (res.ok && offer.active !== false) {
+    await publishPromosToGithub({ publishedAt: new Date().toISOString(), offer });
+  }
   return Response.json(await res.json(), { status: res.ok ? 201 : 502 });
 }
 

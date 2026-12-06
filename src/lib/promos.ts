@@ -17,6 +17,12 @@ export interface Promo {
   whatsappPrefill: string;
 }
 
+export function promoStillLive(promo: Promo, now = Date.now()): boolean {
+  if (promo.expiresAt && new Date(promo.expiresAt).getTime() <= now) return false;
+  if (promo.remaining !== null && promo.remaining === 0) return false;
+  return true;
+}
+
 // Catalogue de secours. Les offres et codes créés dans l'admin sont lus
 // en direct depuis Supabase par /api/catalog et affichés sur /promo.
 export const PROMOS: Promo[] = [

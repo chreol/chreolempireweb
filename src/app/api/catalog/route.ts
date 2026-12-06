@@ -10,6 +10,25 @@ function sbKey() {
     ?? "";
 }
 
+async function deactivateExpired(url: string, key: string, table: string, rows: Record<string, unknown>[], now: number) {
+  const expired = rows.filter((row) => {
+    if (row.active === false) return false;
+    if (typeof row.expires_at !== "string" || !row.expires_at) return false;
+    const time = new Date(row.expires_at).getTime();
+    return Number.isFinite(time) && time <= now && typeof row.id === "string";
+  });
+  await Promise.all(expired.map((row) => fetch(`${url}/rest/v1/${table}?id=eq.${encodeURIComponent(String(row.id))}`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+      Prefer: "return=minimal",
+    },
+    body: JSON.stringify({ active: false }),
+  }).catch(() => undefined)));
+}
+
 async function readTable(url: string, key: string, table: string): Promise<Record<string, unknown>[]> {
   try {
     const res = await fetch(`${url}/rest/v1/${table}?select=*&order=created_at.desc`, {
@@ -36,6 +55,10 @@ export async function GET(): Promise<Response> {
   const [offerRows, codeRows] = await Promise.all([
     readTable(url, key, "offers"),
     readTable(url, key, "promo_codes"),
+  ]);
+  await Promise.all([
+    deactivateExpired(url, key, "offers", offerRows, now),
+    deactivateExpired(url, key, "promo_codes", codeRows, now),
   ]);
 
   return Response.json({

@@ -2,12 +2,25 @@ import mysql from "mysql2/promise";
 
 let pool: mysql.Pool | null = null;
 
+function mysqlUrl(): string {
+  const direct = process.env.CONTABO_DATABASE_URL?.trim();
+  if (direct) return direct;
+  const database = process.env.MYSQL_DATABASE?.trim() ?? "";
+  if (database.startsWith("mysql://")) return database;
+  const host = process.env.MYSQL_HOST?.trim();
+  const user = process.env.MYSQL_USERNAME?.trim();
+  if (!host || !user || !database) return "";
+  const password = encodeURIComponent(process.env.MYSQL_PASSWORD ?? "");
+  const port = process.env.MYSQL_PORT?.trim() || "3306";
+  return `mysql://${encodeURIComponent(user)}:${password}@${host}:${port}/${encodeURIComponent(database)}`;
+}
+
 export function contaboConfigured(): boolean {
-  return Boolean(process.env.CONTABO_DATABASE_URL);
+  return Boolean(mysqlUrl());
 }
 
 function database() {
-  const url = process.env.CONTABO_DATABASE_URL;
+  const url = mysqlUrl();
   if (!url) throw new Error("CONTABO_DATABASE_URL manquant");
   if (!pool) pool = mysql.createPool(url);
   return pool;
