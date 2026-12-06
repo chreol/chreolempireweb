@@ -37,7 +37,7 @@ export default function GoogleReviewsOptIn({
     function render() {
       window.gapi?.load("surveyoptin", () => {
         window.gapi?.surveyoptin?.render({
-          merchant_id: 5500634687,
+          merchant_id: 5799933923,
           order_id: orderId,
           email,
           delivery_country: deliveryCountry,

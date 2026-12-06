@@ -11,6 +11,8 @@ interface GiftCode {
   label: string;
   code: string;
   created_at: string;
+  source?: "gift" | "catalog";
+  table?: string;
 }
 
 export default function AdminStockPage() {
@@ -55,17 +57,24 @@ export default function AdminStockPage() {
     load(query);
   }
 
-  async function remove(id: number) {
+  async function remove(row: GiftCode) {
     if (!confirm("Supprimer ce code de la base Contabo ?")) return;
     const res = await fetch("/api/admin/stock", {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id }),
+      body: JSON.stringify({ id: row.id, source: row.source ?? "gift", table: row.table ?? "" }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.deleted) { setError(data.error || "Suppression refusée"); return; }
-    setCodes((prev) => prev.filter((row) => row.id !== id));
+    setCodes((prev) => prev.filter((item) => !(item.id === row.id && item.source === row.source && item.table === row.table)));
   }
+
+  const groups = codes.reduce<Record<string, GiftCode[]>>((acc, row) => {
+    const key = row.product || "Autre";
+    acc[key] = acc[key] ? [...acc[key], row] : [row];
+    return acc;
+  }, {});
+  const categories = Object.keys(groups).sort((a, b) => a.localeCompare(b, "fr"));
 
   return (
     <AdminShell>
@@ -115,17 +124,27 @@ export default function AdminStockPage() {
       ) : codes.length === 0 ? (
         <p className="rounded-2xl py-16 text-center text-sm text-white/50" style={{ background: "#111111" }}>Aucun code</p>
       ) : (
-        <div className="flex flex-col gap-2">
-          {codes.map((row) => (
-            <article key={row.id} className="flex items-center gap-3 rounded-2xl px-4 py-3" style={{ background: "#111111", boxShadow: "0 0 0 1px rgba(255,255,255,0.06)" }}>
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-black">{row.product} · {row.label}</p>
-                <p className="truncate font-mono text-xs text-[var(--gold)]">{row.code}</p>
+        <div className="flex flex-col gap-6">
+          {categories.map((category) => (
+            <section key={category}>
+              <h2 className="mb-2 flex items-baseline gap-2 text-sm font-black tracking-tight">
+                {category}
+                <span className="text-xs font-bold text-white/45" style={{ fontVariantNumeric: "tabular-nums" }}>{groups[category].length}</span>
+              </h2>
+              <div className="flex flex-col gap-2">
+                {groups[category].map((row) => (
+                  <article key={`${row.source}-${row.table}-${row.id}`} className="flex items-center gap-3 rounded-2xl px-4 py-3" style={{ background: "#111111", boxShadow: "0 0 0 1px rgba(255,255,255,0.06)" }}>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-black">{row.label || category}</p>
+                      <p className="truncate font-mono text-xs text-[var(--gold)]">{row.code}</p>
+                    </div>
+                    <button type="button" onClick={() => remove(row)} className="min-h-10 shrink-0 rounded-xl px-3 text-xs font-bold text-red-300 transition-transform duration-150 ease-out active:scale-[0.96]" style={{ background: "rgba(239,68,68,0.12)" }}>
+                      Supprimer
+                    </button>
+                  </article>
+                ))}
               </div>
-              <button type="button" onClick={() => remove(row.id)} className="min-h-10 shrink-0 rounded-xl px-3 text-xs font-bold text-red-300 transition-transform duration-150 ease-out active:scale-[0.96]" style={{ background: "rgba(239,68,68,0.12)" }}>
-                Supprimer
-              </button>
-            </article>
+            </section>
           ))}
         </div>
       )}

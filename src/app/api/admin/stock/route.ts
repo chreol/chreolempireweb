@@ -45,7 +45,7 @@ export async function DELETE(req: NextRequest): Promise<Response> {
     const body = await req.json();
     const id = Number(body.id);
     if (!Number.isInteger(id) || id <= 0) return Response.json({ error: "Identifiant invalide" }, { status: 400 });
-    const deleted = await deleteGiftCode(id);
+    const deleted = await deleteGiftCode(id, String(body.source ?? "gift"), String(body.table ?? ""));
     return Response.json({ ok: true, deleted });
   } catch (error) {
     return Response.json({ error: safeError(error) }, { status: 502 });

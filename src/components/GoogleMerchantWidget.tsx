@@ -22,8 +22,9 @@ export default function GoogleMerchantWidget() {
 
     script.addEventListener("load", () => {
       window.merchantwidget?.start({
-        merchant_id: 5500634687,
+        merchant_id: 5799933923,
         position: "BOTTOM_LEFT",
+        region: "CM",
       });
     });
 

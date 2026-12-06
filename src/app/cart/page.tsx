@@ -17,6 +17,7 @@ import IwopayDebitForm from "@/components/IwopayDebitForm";
 import PayInstruction from "@/components/PayInstruction";
 import { cartUnitPrice } from "@/config/promoConfig";
 import { trackGa } from "@/lib/ga";
+import GoogleReviewsOptIn from "@/components/GoogleReviewsOptIn";
 
 const OPERATORS = [
   {
@@ -379,6 +380,7 @@ export default function CartPage() {
         <Link href="/services" className="inline-block px-6 py-3 rounded-full font-black text-sm" style={{ background: "var(--bg-elevated)", color: "var(--text-secondary)" }}>
           {t("cart.continue")}
         </Link>
+        <GoogleReviewsOptIn orderId={done} email={email} deliveryCountry="CM" />
       </div>
     );
   }
