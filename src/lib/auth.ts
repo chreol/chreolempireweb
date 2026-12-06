@@ -2,14 +2,16 @@ import { getServerSession } from "next-auth";
 import type { NextAuthOptions } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import Google from "next-auth/providers/google";
-import { SupabaseAdapter } from "@auth/supabase-adapter";
 import { createClient as createSupabaseAdminClient } from "@supabase/supabase-js";
 import { ensureGoogleUser } from "@/lib/authUsers";
 import { sendWelcomeEmail } from "@/lib/emails/welcomeEmail";
 
 const supabaseUrl = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || "https://placeholder.supabase.co";
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || "placeholder";
-const secureCookie = process.env.NEXTAUTH_URL?.startsWith("https://") ?? false;
+if (process.env.VERCEL && !(process.env.NEXTAUTH_URL ?? "").startsWith("https://")) {
+  process.env.NEXTAUTH_URL = "https://shop.chreolempire.com";
+}
+const secureCookie = (process.env.NEXTAUTH_URL ?? "").startsWith("https://") || process.env.VERCEL === "1";
 const cookiePrefix = secureCookie ? "__Secure-" : "";
 
 console.log("[Auth] NextAuth Secret loaded:", Boolean(process.env.NEXTAUTH_SECRET));
@@ -20,32 +22,7 @@ console.log("[Auth] SUPABASE_SERVICE_ROLE_KEY loaded:", Boolean(process.env.SUPA
 console.log("[Auth][Google] GOOGLE_CLIENT_ID:", (process.env.GOOGLE_CLIENT_ID ?? "").slice(0, 12));
 console.log("[Auth][Google] GOOGLE_CLIENT_SECRET loaded:", Boolean(process.env.GOOGLE_CLIENT_SECRET));
 console.log("[Auth][Google] NEXTAUTH_URL:", process.env.NEXTAUTH_URL);
-
-async function nextAuthSchemaReady(): Promise<boolean> {
-  const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !key) return false;
-  try {
-    const response = await fetch(`${url}/rest/v1/users?select=id&limit=1`, {
-      headers: {
-        apikey: key,
-        Authorization: `Bearer ${key}`,
-        "Accept-Profile": "next_auth",
-      },
-    });
-    if (response.ok) return true;
-    const body = await response.text();
-    console.error("[Auth] next_auth inaccessible:", response.status, body.slice(0, 180));
-    return false;
-  } catch (error) {
-    console.error("[Auth] next_auth probe failed:", error instanceof Error ? error.message : "unknown");
-    return false;
-  }
-}
-
-const nextAuthSchemaExposed = await nextAuthSchemaReady();
-console.log("[Auth] next_auth schema accessible:", nextAuthSchemaExposed);
-console.log("[Auth] adapter:", nextAuthSchemaExposed ? "SupabaseAdapter" : "fallback jwt + auth.users");
+console.log("[Auth] session: jwt + auth.users");
 
 function createAdminSupabaseClient() {
   return createSupabaseAdminClient(supabaseUrl, supabaseServiceKey, {
@@ -83,12 +60,6 @@ export const authOptions: NextAuthOptions = {
       options: { httpOnly: true, sameSite: "lax", path: "/", secure: secureCookie },
     },
   },
-  adapter: nextAuthSchemaExposed
-    ? SupabaseAdapter({
-        url: process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || supabaseUrl,
-        secret: process.env.SUPABASE_SERVICE_ROLE_KEY || supabaseServiceKey,
-      })
-    : undefined,
   providers: [
     Credentials({
       id: "credentials",
@@ -123,6 +94,20 @@ export const authOptions: NextAuthOptions = {
     Google({
       clientId: process.env.GOOGLE_CLIENT_ID ?? "",
       clientSecret: process.env.GOOGLE_CLIENT_SECRET ?? "",
+      issuer: "https://accounts.google.com",
+      wellKnown: "",
+      authorization: {
+        url: "https://accounts.google.com/o/oauth2/v2/auth",
+        params: {
+          prompt: "select_account",
+          scope: "openid email profile",
+          response_type: "code",
+        },
+      },
+      token: "https://oauth2.googleapis.com/token",
+      userinfo: "https://openidconnect.googleapis.com/v1/userinfo",
+      jwks_endpoint: "https://www.googleapis.com/oauth2/v3/certs",
+      checks: ["pkce", "state"],
     }),
     // Apple désactivé : aucun client Apple n'est configuré pour la boutique.
     // Apple({
@@ -186,8 +171,12 @@ export const authOptions: NextAuthOptions = {
         return false;
       }
       if (details?.provider === "google" && user?.email) {
-        const id = await ensureGoogleUser(user.email.trim().toLowerCase(), user.name?.trim() || user.email.split("@")[0]);
-        if (id) user.id = id;
+        try {
+          const id = await ensureGoogleUser(user.email.trim().toLowerCase(), user.name?.trim() || user.email.split("@")[0]);
+          if (id) user.id = id;
+        } catch (error) {
+          console.error("[auth/google] création utilisateur :", error instanceof Error ? error.message : "unknown");
+        }
       }
       console.log(`[Auth] Tentative de connexion réussie pour : ${address}`);
       return true;

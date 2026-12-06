@@ -40,7 +40,8 @@ export default function SignInPage() {
       return;
     }
     const params = new URLSearchParams(window.location.search);
-    if (params.get("error") === "Callback") {
+    const authError = params.get("error");
+    if (authError === "Callback" || authError === "OAuthSignin" || authError === "OAuthCallback" || authError === "AccessDenied") {
       setError("Connexion Google impossible. Réessayez.");
     }
   }, [status, router]);

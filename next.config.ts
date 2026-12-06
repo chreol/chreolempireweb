@@ -10,6 +10,7 @@ const SECURITY_HEADERS = [
 ];
 
 const nextConfig: NextConfig = {
+  serverExternalPackages: ["next-auth", "openid-client"],
   async headers() {
     return [{ source: "/(.*)", headers: SECURITY_HEADERS }];
   },
