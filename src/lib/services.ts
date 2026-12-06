@@ -194,6 +194,34 @@ export const GIFT_CARDS = [
   },
 ];
 
+export const ITUNES_STOCK = [
+  { region: "US", label: "50$", price: 80000 },
+  { region: "FR", label: "50€", price: 80000 },
+] as const;
+
+export function itunesOffers(region: string) {
+  return ITUNES_STOCK.filter((item) => item.region === region);
+}
+
+export function giftOfferOutOfStock(cardId: string, region?: string, amountLabel?: string | null): boolean {
+  if (cardId !== "itunes") return false;
+  if (!region || !amountLabel) return true;
+  return !ITUNES_STOCK.some((item) => item.region === region && item.label === amountLabel);
+}
+
+export function giftCardOutOfStock(cardId: string, regionCode?: string): boolean {
+  if (cardId !== "itunes") return false;
+  if (!regionCode) return false;
+  return itunesOffers(regionCode).length === 0;
+}
+
+export function cartLineOutOfStock(item: { id?: string; productId?: string; cardName?: string }): boolean {
+  const id = item.id ?? "";
+  const isItunes = item.productId === "itunes" || id.includes("itunes") || (item.cardName ?? "").toLowerCase().includes("itunes");
+  if (!isItunes) return false;
+  return id !== "itunes-50€-FR" && id !== "itunes-50$-US";
+}
+
 export const UBA_CARDS = [
   { segment: "I",   price: 10500, limit: "2 500 000 FCFA/mois", features: ["Utilisation standard","Validité 2-3 ans","Paiements en ligne"] },
   { segment: "II",  price: 17500, limit: "4 500 000 FCFA/mois", features: ["Assurance achats","Activation express","Support prioritaire"], popular: true },

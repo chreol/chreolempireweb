@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import Link from "next/link";
 import Image from "next/image";
-import { GIFT_CARDS, IMAGES } from "@/lib/services";
+import { CONTACT, GIFT_CARDS, IMAGES, giftCardOutOfStock, itunesOffers } from "@/lib/services";
 import GoogleReviewPrompt from "@/components/GoogleReviewPrompt";
 
 const REGIONS: Record<string, { code: string; flag: string; label: string; slug: string }> = {
@@ -62,9 +62,14 @@ export default async function CardRegionPage({ params }: { params: Promise<{ slu
   if (!parsed) notFound();
   const { card, region } = parsed;
 
-  const amounts = (region.code === "US" && "usAmounts" in card && card.usAmounts
+  const catalogAmounts = (region.code === "US" && "usAmounts" in card && card.usAmounts
     ? card.usAmounts
     : card.amounts) as Array<{ label: string; price: number; previousPrice?: number }>;
+  const limited = card.id === "itunes" ? itunesOffers(region.code) : null;
+  const amounts: Array<{ label: string; price: number; previousPrice?: number }> = limited
+    ? limited.map((offer) => ({ label: offer.label, price: offer.price }))
+    : catalogAmounts;
+  const regionOut = giftCardOutOfStock(card.id, region.code);
   const lowestPrice  = amounts[0]?.price ?? 0;
   const highestPrice = amounts[amounts.length - 1]?.price ?? lowestPrice;
 
@@ -79,8 +84,8 @@ export default async function CardRegionPage({ params }: { params: Promise<{ slu
       "priceCurrency": "XAF",
       "lowPrice":   lowestPrice.toString(),
       "highPrice":  highestPrice.toString(),
-      "offerCount": card.amounts.length,
-      "availability": "https://schema.org/InStock",
+      "offerCount": amounts.length,
+      "availability": regionOut ? "https://schema.org/OutOfStock" : "https://schema.org/InStock",
       "seller": { "@type": "Organization", "name": "Chreol Empire" },
     },
     "aggregateRating": { "@type": "AggregateRating", "ratingValue": "4.9", "reviewCount": "127", "bestRating": "5" },
@@ -136,7 +141,7 @@ export default async function CardRegionPage({ params }: { params: Promise<{ slu
         </div>
       </div>
 
-      {/* Prix disponibles */}
+      {regionOut ? null : (
       <div className="mb-8">
         <p className="text-xs font-bold uppercase tracking-widest mb-3" style={{ color: "var(--text-muted)" }}>
           Montants disponibles
@@ -161,6 +166,7 @@ export default async function CardRegionPage({ params }: { params: Promise<{ slu
           ))}
         </div>
       </div>
+      )}
 
       {/* Trust badges */}
       <div className="grid grid-cols-3 gap-3 mb-8">
@@ -176,26 +182,47 @@ export default async function CardRegionPage({ params }: { params: Promise<{ slu
         ))}
       </div>
 
-      {/* CTA */}
-      <Link
-        href="/services/cartes-cadeaux"
-        className="flex items-center justify-center gap-2 w-full py-4 rounded-full font-black text-black text-sm"
-        style={{ background: "var(--gold)" }}
-      >
-        🎮 Commander {card.name} {region.label}
-      </Link>
-
-      <div className="mt-4 text-center">
-        <a
-          href={`https://wa.me/237697657734?text=${encodeURIComponent(`Bonjour, je souhaite commander une carte ${card.name} région ${region.label}`)}`}
-          target="_blank" rel="noopener noreferrer"
-          className="inline-flex items-center gap-2 text-sm font-bold transition-opacity hover:opacity-75"
-          style={{ color: "#25D366" }}
-        >
-          <Image src={IMAGES.whatsapp} alt="WhatsApp" width={16} height={16} unoptimized />
-          Commander directement via WhatsApp
-        </a>
-      </div>
+      {regionOut ? (
+        <div className="rounded-2xl p-5" style={{ background: "#111111", boxShadow: "0 0 0 1px rgba(239,68,68,0.45)" }}>
+          <p className="text-balance text-lg font-black text-white">Rupture de stock</p>
+          <p className="mt-2 text-pretty text-sm text-white/70">
+            {card.id === "itunes"
+              ? "Seules la carte 50 $ USA et la carte 50 € France sont disponibles, à 80 000 FCFA. Pour une autre demande, contactez le staff."
+              : `La carte ${card.name} ${region.label} n'est pas disponible. Contactez le staff pour une demande.`}
+          </p>
+          <a
+            href={`https://wa.me/${CONTACT.whatsapp.replace(/\D/g, "")}?text=${encodeURIComponent(`Bonjour, la carte ${card.name} région ${region.label} est en rupture. Je souhaite être contacté par le staff.`)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-4 flex min-h-11 items-center justify-center gap-2 rounded-full text-sm font-black text-white transition-transform duration-150 ease-out active:scale-[0.96]"
+            style={{ background: "#25D366" }}
+          >
+            <Image src={IMAGES.whatsapp} alt="" width={16} height={16} unoptimized />
+            Contacter le staff
+          </a>
+        </div>
+      ) : (
+        <>
+          <Link
+            href={card.id === "itunes" && amounts[0] ? `/services/cartes-cadeaux?tab=itunes&card=itunes&amount=${encodeURIComponent(amounts[0].label)}&region=${region.code}` : "/services/cartes-cadeaux"}
+            className="flex min-h-11 items-center justify-center gap-2 w-full rounded-full font-black text-black text-sm transition-transform duration-150 ease-out active:scale-[0.96]"
+            style={{ background: "var(--gold)" }}
+          >
+            Commander {card.name} {region.label}
+          </Link>
+          <div className="mt-4 text-center">
+            <a
+              href={`https://wa.me/${CONTACT.whatsapp.replace(/\D/g, "")}?text=${encodeURIComponent(`Bonjour, je souhaite commander une carte ${card.name} région ${region.label}`)}`}
+              target="_blank" rel="noopener noreferrer"
+              className="inline-flex min-h-11 items-center gap-2 text-sm font-bold transition-opacity duration-150 hover:opacity-75"
+              style={{ color: "#25D366" }}
+            >
+              <Image src={IMAGES.whatsapp} alt="WhatsApp" width={16} height={16} unoptimized />
+              Commander directement via WhatsApp
+            </a>
+          </div>
+        </>
+      )}
 
       <div className="mt-8">
         <GoogleReviewPrompt productName={`la carte ${card.name} ${region.label}`} compact />

@@ -4,7 +4,7 @@ import { useState, useEffect, useRef } from "react";
 import Image from "next/image";
 import { track } from "@vercel/analytics";
 import { useCart } from "@/contexts/CartContext";
-import { GIFT_CARDS, IMAGES, paymentQuote } from "@/lib/services";
+import { CONTACT, GIFT_CARDS, IMAGES, giftCardOutOfStock, giftOfferOutOfStock, itunesOffers, paymentQuote } from "@/lib/services";
 import USSDOrderFlow from "@/components/USSDOrderFlow";
 import PaymentMethodSelector, { resolvePaymentMethod, PAYMENT_LABELS } from "@/components/PaymentMethodSelector";
 import Link from "next/link";
@@ -110,13 +110,18 @@ export default function CartesCadeauxPage() {
   const cards = GIFT_CARDS.filter(c => c.tier === tab);
   const card = GIFT_CARDS.find(c => c.id === cardId);
   const usAmounts = (card as { usAmounts?: { label: string; price: number; previousPrice?: number }[] } | undefined)?.usAmounts;
+  const limitedOffers = card?.id === "itunes" ? itunesOffers(region) : null;
   const displayAmounts: { label: string; price: number; previousPrice?: number }[] = card
-    ? (region === "US" && usAmounts ? usAmounts : card.amounts)
+    ? (limitedOffers
+      ? limitedOffers.map((offer) => ({ label: offer.label, price: offer.price }))
+      : (region === "US" && usAmounts ? usAmounts : card.amounts))
     : [];
   const amount = displayAmounts.find(a => a.label === amountLabel);
   const customNum = parseFloat(customVal.replace(",", "."));
-  const customPrice = !isNaN(customNum) && customNum > 0 ? Math.round(customNum * CUSTOM_RATE) : null;
-  const canAdd = card && (amount || customPrice);
+  const customPrice = card?.id === "itunes" ? null : (!isNaN(customNum) && customNum > 0 ? Math.round(customNum * CUSTOM_RATE) : null);
+  const outOfStock = Boolean(card && giftCardOutOfStock(card.id, region));
+  const canAdd = card && !outOfStock && !giftOfferOutOfStock(card.id, region, customPrice ? null : amountLabel) && (amount || customPrice);
+  const staffWhatsapp = `https://wa.me/${CONTACT.whatsapp.replace(/\D/g, "")}?text=${encodeURIComponent("Bonjour, la carte iTunes est en rupture. Je souhaite être contacté par le staff.")}`;
 
   function handleTabChange(t: TabKey) {
     setTab(t); setCardId(null); setAmountLabel(null); setCustomVal(""); setEmail(""); setEmailError("");
@@ -167,9 +172,9 @@ export default function CartesCadeauxPage() {
   }
 
   function handleAddToCart() {
-    if (!card) return;
+    const finalLabel = customPrice ? `${customVal}€ (personnalisé)` : amountLabel ?? "";
+    if (!card || !finalLabel || giftOfferOutOfStock(card.id, region, finalLabel)) return;
     const basePrice = customPrice ?? amount?.price;
-    const finalLabel = customPrice ? `${customVal}€ (personnalisé)` : amountLabel!;
     if (!basePrice) return;
     addItem({
       id: `${card.id}-${finalLabel}-${region}`,
@@ -249,8 +254,13 @@ export default function CartesCadeauxPage() {
                 }}
               >
                 <div className="relative h-20 w-full">
-                  <Image src={c.image} alt={c.name} fill style={{ objectFit: "cover" }} unoptimized />
+                  <Image src={c.image} alt={c.name} fill style={{ objectFit: "cover" }} unoptimized className="outline outline-1 -outline-offset-1 outline-white/10" />
                   <div className="absolute inset-0" style={{ background: cardId === c.id ? `${c.color}33` : "rgba(0,0,0,0.3)" }} />
+                  {c.id === "itunes" && (
+                    <span className="absolute left-1.5 top-1.5 rounded-full bg-black/80 px-2 py-0.5 text-[10px] font-black text-white">
+                      Stock limité
+                    </span>
+                  )}
                 </div>
                 <div className="p-2">
                   <p className="text-xs font-bold text-white leading-tight">{c.name}</p>
@@ -283,8 +293,27 @@ export default function CartesCadeauxPage() {
             </div>
           </div>
 
+          {outOfStock && (
+            <div className="rounded-2xl p-5" style={{ background: "#111111", boxShadow: "0 0 0 1px rgba(239,68,68,0.45)" }}>
+              <p className="text-balance text-lg font-black text-white">iTunes en rupture pour cette région</p>
+              <p className="mt-2 text-pretty text-sm text-white/70">
+                Seules deux cartes sont en stock : 50 $ USA et 50 € France, à 80 000 FCFA chacune. Pour un autre montant, contactez le staff.
+              </p>
+              <a
+                href={staffWhatsapp}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-4 flex min-h-11 w-full items-center justify-center gap-2 rounded-full text-sm font-black text-white transition-transform duration-150 ease-out active:scale-[0.96]"
+                style={{ background: "#25D366" }}
+              >
+                <Image src={IMAGES.whatsapp} alt="" width={18} height={18} unoptimized className="shrink-0" />
+                Contacter le staff
+              </a>
+            </div>
+          )}
+
           {/* Amounts */}
-          {card && (
+          {card && !outOfStock && (
             <div>
               <p className="text-xs font-bold uppercase tracking-widest mb-2" style={{ color: "var(--text-muted)" }}>{tl("gc.amount")}</p>
               <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
@@ -312,7 +341,7 @@ export default function CartesCadeauxPage() {
               </div>
 
               {/* Custom amount (not for Robux) */}
-              {tab !== "robux" && (
+              {tab !== "robux" && card?.id !== "itunes" && (
                 <div className="mt-3">
                   <p className="text-xs font-semibold mb-1" style={{ color: "var(--text-muted)" }}>{tl("gc.custom")}</p>
                   <div className="flex items-center gap-2">

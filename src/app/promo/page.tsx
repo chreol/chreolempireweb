@@ -5,7 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { track } from "@vercel/analytics";
 import { PROMOS, type Promo } from "@/lib/promos";
-import { CONTACT, GIFT_CARDS } from "@/lib/services";
+import { CONTACT, GIFT_CARDS, giftOfferOutOfStock } from "@/lib/services";
 import { GIFT_PROMOS, PROMO_END_DATE, applyGiftPromo, isPromoActive } from "@/config/promoConfig";
 import { useCart } from "@/contexts/CartContext";
 
@@ -295,28 +295,40 @@ export default function PromoPage() {
                         {reduced.toLocaleString("fr-FR")} FCFA
                       </span>
                     </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        addItem({
-                          id: `promo-${card.id}-${base.label}-EU`,
-                          cardName: `${card.name} [EU]`,
-                          amount: base.label,
-                          price: base.price,
-                          productId: card.id,
-                          isPromo: true,
-                          promoPrice: reduced,
-                        });
-                        setAddedId(card.id);
-                        window.setTimeout(() => setAddedId((current) => (current === card.id ? null : current)), 1500);
-                      }}
-                      className="mt-4 w-full rounded-full py-2.5 text-sm font-black transition-[opacity,transform] duration-150 ease-out hover:opacity-85 active:scale-[0.98]"
-                      style={{ background: "var(--gold)", color: "#0A0A0A" }}
-                    >
-                      {addedId === card.id ? "Ajouté" : "Ajouter au panier"}
-                    </button>
-                    <Link href={href} className="mt-2 block text-center text-xs font-bold" style={{ color: "var(--text-muted)" }}>
-                      Voir la fiche au tarif normal
+                    {giftOfferOutOfStock(card.id, "EU", base.label) ? (
+                      <a
+                        href={`https://wa.me/${CONTACT.whatsapp.replace(/\D/g, "")}?text=${encodeURIComponent("Bonjour, la carte iTunes est en rupture. Je souhaite être contacté par le staff.")}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-4 flex min-h-11 w-full items-center justify-center rounded-full text-sm font-black text-white transition-transform duration-150 ease-out active:scale-[0.96]"
+                        style={{ background: "#25D366" }}
+                      >
+                        Rupture — contacter le staff
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          addItem({
+                            id: `promo-${card.id}-${base.label}-EU`,
+                            cardName: `${card.name} [EU]`,
+                            amount: base.label,
+                            price: base.price,
+                            productId: card.id,
+                            isPromo: true,
+                            promoPrice: reduced,
+                          });
+                          setAddedId(card.id);
+                          window.setTimeout(() => setAddedId((current) => (current === card.id ? null : current)), 1500);
+                        }}
+                        className="mt-4 min-h-11 w-full rounded-full py-2.5 text-sm font-black transition-[opacity,transform] duration-150 ease-out hover:opacity-85 active:scale-[0.96]"
+                        style={{ background: "var(--gold)", color: "#0A0A0A" }}
+                      >
+                        {addedId === card.id ? "Ajouté" : "Ajouter au panier"}
+                      </button>
+                    )}
+                    <Link href={href} className="mt-2 block min-h-10 text-center text-xs font-bold leading-10" style={{ color: "var(--text-muted)" }}>
+                      {giftOfferOutOfStock(card.id, "EU", base.label) ? "Voir la fiche" : "Voir la fiche au tarif normal"}
                     </Link>
                   </div>
                 </article>

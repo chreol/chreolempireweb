@@ -5,7 +5,7 @@ import Image from "next/image";
 import { track } from "@vercel/analytics";
 import { useCart } from "@/contexts/CartContext";
 import { supabase } from "@/lib/supabase";
-import { IMAGES, CONTACT, ORANGE_MONEY_COMMERCE, MTN_MONEY, MOMO_OPERATORS, collectionFee, collectionFeeLabel, isAltPay } from "@/lib/services";
+import { IMAGES, CONTACT, ORANGE_MONEY_COMMERCE, MTN_MONEY, MOMO_OPERATORS, cartLineOutOfStock, collectionFee, collectionFeeLabel, isAltPay } from "@/lib/services";
 import WAPopover from "@/components/WAPopover";
 import Link from "next/link";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -136,6 +136,7 @@ export default function CartPage() {
   const [dupChecking, setDupChecking] = useState(false);
 
   const isSell = items.length > 0 && items.every(i => i.type === "sell");
+  const stockBlocked = items.some(cartLineOutOfStock);
   const summary = items.map(i => `${i.cardName} ×${i.qty} (${i.amount})`).join(", ");
   const opConfig = OPERATORS.find(o => o.id === selectedOp);
 
@@ -158,6 +159,7 @@ export default function CartPage() {
   }
 
   async function handleOrderClick(force = false) {
+    if (items.some(cartLineOutOfStock)) return;
     if (!email) {
       setEmailError(t("cart.email_required"));
       return;
@@ -396,6 +398,9 @@ export default function CartPage() {
                 <p className="text-xs mt-0.5" style={{ color: "var(--text-secondary)" }}>{item.amount}</p>
                 {item.isPromo && cartUnitPrice(item) < item.price && (
                   <p className="text-[10px] font-bold mt-1" style={{ color: "var(--gold)" }}>Article en promotion</p>
+                )}
+                {cartLineOutOfStock(item) && (
+                  <p className="mt-1 text-[10px] font-bold text-red-300">Rupture — contactez le staff</p>
                 )}
                 {item.type === "sell" && (
                   <span className="inline-block mt-1 text-[10px] font-bold px-2 py-0.5 rounded-full" style={{ background: "#26A17B22", color: "#26A17B" }}>
@@ -706,6 +711,12 @@ export default function CartPage() {
             </div>
           )}
 
+          {stockBlocked && (
+            <p className="text-pretty text-sm text-red-300">
+              Une carte iTunes du panier est en rupture. Retirez-la ou contactez le staff au {CONTACT.whatsappDisplay}.
+            </p>
+          )}
+
           {/* Boutons d'action */}
           <div className="flex flex-col gap-3">
             {isSell ? (
@@ -720,7 +731,7 @@ export default function CartPage() {
             ) : payStep === null && (
               <button
                 onClick={() => handleOrderClick()}
-                disabled={loading || dupChecking}
+                disabled={loading || dupChecking || stockBlocked}
                 className="flex items-center justify-center gap-2 w-full py-4 rounded-full font-black text-white text-sm transition-[opacity,transform] duration-150 ease-out hover:opacity-85 active:scale-[0.96] disabled:opacity-50"
                 style={{ background: "#25D366" }}
               >

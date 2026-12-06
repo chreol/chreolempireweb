@@ -1,4 +1,4 @@
-import { GIFT_CARDS } from "@/lib/services";
+import { GIFT_CARDS, giftCardOutOfStock, itunesOffers } from "@/lib/services";
 
 export const runtime = "edge";
 export const revalidate = 3600;
@@ -18,7 +18,8 @@ export async function GET(): Promise<Response> {
   for (const card of GIFT_CARDS) {
     for (const region of REGIONS) {
       const regionLabel = REGION_LABELS[region];
-      const lowestAmount = card.amounts[0];
+      const stocked = card.id === "itunes" ? itunesOffers(region)[0] : undefined;
+      const lowestAmount = stocked ?? card.amounts[0];
       if (!lowestAmount) continue;
 
       const id = `${card.id}-${region.toLowerCase()}`;
@@ -34,7 +35,7 @@ export async function GET(): Promise<Response> {
     <g:link>${link}</g:link>
     <g:image_link>${BASE}/assets/chreolempire%20logo%20avec%20contact%20m.webp</g:image_link>
     <g:condition>new</g:condition>
-    <g:availability>in stock</g:availability>
+    <g:availability>${giftCardOutOfStock(card.id, region) ? "out of stock" : "in stock"}</g:availability>
     <g:price>${lowestAmount.price} XAF</g:price>
     <g:brand>${card.name}</g:brand>
     <g:google_product_category>5032</g:google_product_category>
