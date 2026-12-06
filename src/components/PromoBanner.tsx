@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
-import { PROMOS } from "@/lib/promos";
+import { PROMOS, type Promo } from "@/lib/promos";
 import { PROMO_END_DATE, isPromoActive } from "@/config/promoConfig";
 
 const DISMISS_KEY = "promo_banner_dismissed";
@@ -10,19 +10,38 @@ const DISMISS_KEY = "promo_banner_dismissed";
 export default function PromoBanner() {
   const [visible, setVisible] = useState(false);
   const [countdown, setCountdown] = useState("");
+  const [published, setPublished] = useState<Promo | null>(null);
 
-  const promo = PROMOS.find(p => {
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/catalog", { cache: "no-store" })
+      .then((res) => res.json())
+      .then((data) => {
+        const offer = Array.isArray(data?.offers) ? data.offers[0] : null;
+        if (!cancelled && offer?.title) setPublished(offer as Promo);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
+  const fallback = PROMOS.find(p => {
     const expired = p.expiresAt ? new Date(p.expiresAt).getTime() < Date.now() : false;
     const soldOut = p.remaining !== null && p.remaining === 0;
     return !expired && !soldOut;
   }) ?? PROMOS[0] ?? null;
+  const promo = published ?? fallback;
 
-  const calcCountdown = useCallback(() => {
-    const diff = PROMO_END_DATE.getTime() - Date.now();
-    if (diff <= 0) {
-      setVisible(false);
-      return "";
-    }
+  const live = Boolean(published);
+  const dismissId = published ? `offer:${published.id}` : "campaign";
+  const countdownTarget = published?.expiresAt
+    ? new Date(published.expiresAt).getTime()
+    : live
+      ? 0
+      : PROMO_END_DATE.getTime();
+
+  const formatCountdown = useCallback((target: number) => {
+    const diff = target - Date.now();
+    if (diff <= 0) return "";
     const d = Math.floor(diff / 86_400_000);
     const h = Math.floor((diff % 86_400_000) / 3_600_000);
     const m = Math.floor((diff % 3_600_000) / 60_000);
@@ -32,22 +51,33 @@ export default function PromoBanner() {
   }, []);
 
   useEffect(() => {
-    if (!isPromoActive()) return;
-    const dismissed = sessionStorage.getItem(DISMISS_KEY);
-    if (dismissed === "campaign") return;
+    if (!live && !isPromoActive()) return;
+    if (sessionStorage.getItem(DISMISS_KEY) === dismissId) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- affichage différé après lecture de sessionStorage
     setVisible(true);
-    setCountdown(calcCountdown());
-    const id = setInterval(() => setCountdown(calcCountdown()), 1000);
+  }, [live, dismissId]);
+
+  useEffect(() => {
+    if (!countdownTarget) {
+      setCountdown("");
+      return;
+    }
+    const tick = () => {
+      const next = formatCountdown(countdownTarget);
+      setCountdown(next);
+      if (!next && !live) setVisible(false);
+    };
+    tick();
+    const id = setInterval(tick, 1000);
     return () => clearInterval(id);
-  }, [calcCountdown]);
+  }, [countdownTarget, formatCountdown, live]);
 
   function dismiss() {
-    sessionStorage.setItem(DISMISS_KEY, "campaign");
+    sessionStorage.setItem(DISMISS_KEY, dismissId);
     setVisible(false);
   }
 
-  if (!visible || !promo || !isPromoActive()) return null;
+  if (!visible || !promo || (!live && !isPromoActive())) return null;
 
   return (
     <div

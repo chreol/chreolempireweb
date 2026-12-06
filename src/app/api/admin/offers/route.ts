@@ -9,6 +9,13 @@ async function authOk(req: NextRequest): Promise<boolean> {
   return Boolean(secret && await verifyAdminToken(token, secret));
 }
 
+function sbKey() {
+  return process.env.SUPABASE_SERVICE_ROLE_KEY
+    ?? process.env.SUPABASE_SERVICE_KEY
+    ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+    ?? "";
+}
+
 const SB_HEADERS = (key: string) => ({
   "Content-Type": "application/json",
   apikey: key,
@@ -18,7 +25,7 @@ const SB_HEADERS = (key: string) => ({
 export async function GET(req: NextRequest): Promise<Response> {
   if (!(await authOk(req))) return Response.json({ error: "Non autorisé" }, { status: 401 });
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const key = sbKey();
   if (!url || !key) return Response.json([]);
 
   const res = await fetch(`${url}/rest/v1/offers?select=*&order=created_at.desc`, {
@@ -30,7 +37,7 @@ export async function GET(req: NextRequest): Promise<Response> {
 export async function POST(req: NextRequest): Promise<Response> {
   if (!(await authOk(req))) return Response.json({ error: "Non autorisé" }, { status: 401 });
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const key = sbKey();
   if (!url || !key) return Response.json({ error: "Supabase non configuré" }, { status: 503 });
 
   const body = await req.json();
@@ -59,7 +66,7 @@ export async function POST(req: NextRequest): Promise<Response> {
 export async function PATCH(req: NextRequest): Promise<Response> {
   if (!(await authOk(req))) return Response.json({ error: "Non autorisé" }, { status: 401 });
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const key = sbKey();
   if (!url || !key) return Response.json({ error: "Supabase non configuré" }, { status: 503 });
 
   const { id, ...patch } = await req.json();
@@ -74,7 +81,7 @@ export async function PATCH(req: NextRequest): Promise<Response> {
 export async function DELETE(req: NextRequest): Promise<Response> {
   if (!(await authOk(req))) return Response.json({ error: "Non autorisé" }, { status: 401 });
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const key = sbKey();
   if (!url || !key) return Response.json({ error: "Supabase non configuré" }, { status: 503 });
 
   const { id } = await req.json();

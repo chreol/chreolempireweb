@@ -23,39 +23,40 @@ export default function AdminLogin() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center px-4" style={{ background: "var(--bg-primary)" }}>
+    <div className="flex min-h-screen items-center justify-center bg-[#070707] px-4">
       <div className="w-full max-w-sm">
-        <div className="text-center mb-8">
-          <p className="text-3xl font-black mb-1">
-            <span style={{ color: "var(--gold)" }}>Chreol</span><span className="text-white">Empire</span>
+        <div className="mb-8">
+          <p className="text-balance text-3xl font-black tracking-tight">
+            <span style={{ color: "var(--gold)" }}>Chreol</span> Empire
           </p>
-          <p className="text-sm" style={{ color: "var(--text-muted)" }}>Espace Administration</p>
+          <p className="mt-2 text-pretty text-sm text-white/55">Accès réservé à la gestion de la boutique.</p>
         </div>
 
         <form onSubmit={handleLogin} className="flex flex-col gap-4">
-          <div className="rounded-2xl p-6" style={{ background: "var(--bg-card)", border: "1px solid var(--border)" }}>
-            <label className="block text-xs font-bold mb-2" style={{ color: "var(--text-muted)" }}>
-              MOT DE PASSE
+          <div className="rounded-3xl bg-[#111111] p-6" style={{ boxShadow: "0 0 0 1px rgba(201,168,76,0.28), 0 24px 50px rgba(0,0,0,0.35)" }}>
+            <label className="mb-2 block text-[11px] font-bold uppercase tracking-[0.14em] text-white/45" htmlFor="admin-password">
+              Mot de passe
             </label>
             <PasswordField
+              id="admin-password"
               value={password}
               onChange={e => setPassword(e.target.value)}
-              placeholder="••••••••"
-              className="w-full px-4 py-3 rounded-xl text-white text-sm outline-none"
-              style={{ background: "var(--bg-elevated)", border: `1px solid ${error ? "#EF4444" : "var(--border)"}` }}
+              placeholder="Mot de passe administrateur"
+              className="min-h-11 w-full rounded-2xl px-4 text-sm text-white outline-none"
+              style={{ background: "#0A0A0A", boxShadow: error ? "0 0 0 1px #EF4444" : "0 0 0 1px rgba(255,255,255,0.08)" }}
               autoFocus
               autoComplete="current-password"
             />
-            {error && <p className="text-xs mt-2" style={{ color: "#EF4444" }}>{error}</p>}
+            {error && <p className="mt-2 text-xs text-red-400">{error}</p>}
           </div>
 
           <button
             type="submit"
             disabled={loading || !password}
-            className="w-full py-3 rounded-full font-black text-black text-sm transition-opacity hover:opacity-85 disabled:opacity-50"
+            className="min-h-11 w-full rounded-2xl text-sm font-black text-black transition-[opacity,transform] duration-150 ease-out active:scale-[0.96] disabled:opacity-50"
             style={{ background: "var(--gold)" }}
           >
-            {loading ? "Connexion..." : "Accéder au tableau de bord"}
+            {loading ? "Connexion..." : "Entrer dans la gestion"}
           </button>
         </form>
       </div>

@@ -7,6 +7,7 @@ import { track } from "@vercel/analytics";
 import { PROMOS, type Promo } from "@/lib/promos";
 import { CONTACT, GIFT_CARDS, giftOfferOutOfStock } from "@/lib/services";
 import { GIFT_PROMOS, PROMO_END_DATE, applyGiftPromo, isPromoActive } from "@/config/promoConfig";
+import type { PublishedCode } from "@/lib/publishedCatalog";
 import { useCart } from "@/contexts/CartContext";
 
 // ── Countdown hook ────────────────────────────────────────────────────────
@@ -191,6 +192,9 @@ export default function PromoPage() {
   const [addedId, setAddedId] = useState<string | null>(null);
   const [campaignLive, setCampaignLive] = useState(isPromoActive);
   const [now, setNow] = useState(() => Date.now());
+  const [published, setPublished] = useState<Promo[]>([]);
+  const [codes, setCodes] = useState<PublishedCode[]>([]);
+  const [copied, setCopied] = useState<string | null>(null);
 
   useEffect(() => {
     const tick = () => {
@@ -207,11 +211,25 @@ export default function PromoPage() {
     track("promo_page_view", { active_count: PROMOS.filter(p => p.expiresAt && new Date(p.expiresAt) > new Date()).length });
   }, []);
 
-  const activePromos = PROMOS.filter(p => {
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/catalog", { cache: "no-store" })
+      .then((res) => res.json())
+      .then((data) => {
+        if (cancelled) return;
+        setPublished(Array.isArray(data?.offers) ? data.offers : []);
+        setCodes(Array.isArray(data?.codes) ? data.codes : []);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
+  const catalogPromos = PROMOS.filter(p => {
     const expired = p.expiresAt ? new Date(p.expiresAt) < new Date() : false;
     const soldOut = p.remaining !== null && p.remaining === 0;
     return !expired && !soldOut;
   });
+  const activePromos = [...published, ...catalogPromos.filter((item) => !published.some((offer) => offer.id === item.id))];
   const pastPromos = PROMOS.filter(p => !activePromos.includes(p));
 
   return (
@@ -338,10 +356,43 @@ export default function PromoPage() {
         </div>
       )}
 
+      {codes.length > 0 && (
+        <div className="mb-12">
+          <h2 className="text-xl font-black text-white mb-4">Codes promo</h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {codes.map((code) => (
+              <article key={code.code} className="rounded-2xl p-5" style={{ background: "var(--bg-card)", border: "1px solid var(--border-strong)" }}>
+                <p className="text-xs font-black" style={{ color: "var(--gold)" }}>
+                  {code.type === "percent" ? `-${code.value}%` : `-${code.value.toLocaleString("fr-FR")} FCFA`}
+                </p>
+                <p className="mt-2 font-black font-mono text-white text-lg">{code.code}</p>
+                <p className="mt-1 text-xs" style={{ color: "var(--text-secondary)" }}>
+                  {code.description || "À saisir au moment du paiement."}
+                  {code.minOrder > 0 ? ` Minimum ${code.minOrder.toLocaleString("fr-FR")} FCFA.` : ""}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(code.code).then(() => {
+                      setCopied(code.code);
+                      window.setTimeout(() => setCopied((current) => (current === code.code ? null : current)), 1500);
+                    }).catch(() => {});
+                  }}
+                  className="mt-4 min-h-10 rounded-full px-4 text-xs font-black transition-transform duration-150 ease-out active:scale-[0.96]"
+                  style={{ background: "var(--gold)", color: "#0A0A0A" }}
+                >
+                  {copied === code.code ? "Copié" : "Copier le code"}
+                </button>
+              </article>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Active promos */}
       {activePromos.length > 0 ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 mb-12">
-          {activePromos.map(p => <PromoCard key={p.id} promo={p} campaignLive={campaignLive} />)}
+          {activePromos.map(p => <PromoCard key={p.id} promo={p} campaignLive={published.some((offer) => offer.id === p.id) || campaignLive} />)}
         </div>
       ) : (
         <div className="rounded-2xl p-10 text-center mb-12"

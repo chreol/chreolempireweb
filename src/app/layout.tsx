@@ -144,8 +144,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <Script src="https://apis.google.com/js/platform.js?onload=renderOptIn" strategy="afterInteractive" />
         {GA_MEASUREMENT_ID ? (
           <>
-            <script async src={`https://www.googletagmanager.com/gtag/js?id=${GA_MEASUREMENT_ID}`}></script>
-            <script dangerouslySetInnerHTML={{ __html: GA_SNIPPET }}></script>
+            <Script src={`https://www.googletagmanager.com/gtag/js?id=${GA_MEASUREMENT_ID}`} strategy="afterInteractive" />
+            <Script id="ga4-init" strategy="afterInteractive">{GA_SNIPPET}</Script>
           </>
         ) : null}
         <script

@@ -175,8 +175,8 @@ type Section = (typeof SECTIONS)[number];
 const SECTION_COPY: Record<Section, { title: string; text: string }> = {
   orders: { title: "Commandes", text: "Payé : le client a réglé, la livraison n’est pas faite. Encaissé : la commande est livrée. Le tableau sépare ces montants par service." },
   clients: { title: "Clients", text: "Classement par montant déjà encaissé. Or à partir de 200 000 F, Argent à partir de 50 000 F." },
-  offers: { title: "Offres", text: "Une offre active apparaît sur la boutique. Le prix promo remplace le prix normal." },
-  promo: { title: "Codes promo", text: "Un code en pourcentage ou en FCFA. 0 utilisation max signifie illimité." },
+  offers: { title: "Offres", text: "Une offre active est publiée tout de suite sur /promo et dans la bannière. La désactiver ou la supprimer la retire du site." },
+  promo: { title: "Codes promo", text: "Un code actif s'affiche sur /promo et reste utilisable au paiement. 0 utilisation max signifie illimité. Le supprimer le retire du site." },
   campaign: { title: "Messages", text: "L'email part à tous les clients du filtre. WhatsApp ouvre une conversation, une par client." },
   report: { title: "Exports", text: "Rapport par service, puis export CSV. Payé et encaissé ne sont pas additionnés." },
   analytics: { title: "Statistiques", text: "Les visites détaillées restent dans Vercel et Google. Ici, seulement les raccourcis." },
@@ -267,6 +267,10 @@ function AdminDashboard() {
     }
   }, [tab, analytics, offers.length, clients.length]);
 
+  useEffect(() => {
+    if (tab === "clients") router.replace("/admin/clients");
+  }, [tab, router]);
+
   function downloadReport(format: "csv") {
     const params = new URLSearchParams({ format });
     if (reportMonth) params.set("month", reportMonth);
@@ -289,7 +293,7 @@ function AdminDashboard() {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(promoForm),
     });
     if (res.ok) {
-      setPromoMsg("✅ Code créé !");
+      setPromoMsg("✅ Code publié sur /promo");
       setPromoForm({ type: "percent", value: 10, min_order: 0, max_uses: 0 });
       fetch("/api/admin/promo").then(r => r.json()).then(d => setPromos(Array.isArray(d) ? d : []));
     } else { setPromoMsg("❌ Erreur création"); }
@@ -322,7 +326,7 @@ function AdminDashboard() {
     });
     setOfferLoading(false);
     if (res.ok) {
-      setOfferMsg("✅ Offre créée avec succès !");
+      setOfferMsg("✅ Offre publiée sur /promo");
       setOfferForm({ currency: "FCFA", active: true, service: "cartes-cadeaux" });
       fetch("/api/admin/offers").then(r => r.json()).then(d => setOffers(Array.isArray(d) ? d : []));
     } else {
@@ -822,69 +826,7 @@ function AdminDashboard() {
       )}
 
       {tab === "clients" && (
-        <div className="flex flex-col gap-5">
-          {/* Loyalty stats */}
-          {clientStats && (
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-              {[
-                { label: "Clients uniques",  value: clientStats.totalClients,                              icon: "👥", color: "var(--gold)" },
-                { label: "Panier moyen",     value: `${clientStats.avgBasket.toLocaleString("fr-FR")} F`,  icon: "🛒", color: "#10B981" },
-                { label: "CA total clients",  value: `${clientStats.totalRevenue.toLocaleString("fr-FR")} F`, icon: "💰", color: "#10B981" },
-                { label: "🥇 Or (200k+)",    value: clientStats.gold,    icon: "",  color: "#B45309" },
-                { label: "🥈 Argent (50k+)", value: clientStats.silver,  icon: "",  color: "#6B7280" },
-                { label: "🥉 Bronze",        value: clientStats.bronze,  icon: "",  color: "#92400E" },
-              ].map(s => (
-                <div key={s.label} className="rounded-2xl p-4" style={{ background: "var(--bg-card)", border: "1px solid var(--border)" }}>
-                  {s.icon && <p className="text-xl mb-1">{s.icon}</p>}
-                  <p className="text-lg font-black" style={{ color: s.color }}>{s.value}</p>
-                  <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>{s.label}</p>
-                </div>
-              ))}
-            </div>
-          )}
-
-          <div className="rounded-2xl p-4" style={{ background: "#FFFBEB22", border: "1px solid #FDE68A44" }}>
-            <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
-              <strong style={{ color: "var(--gold)" }}>Règle de fidélité :</strong> 1 point par 500 FCFA dépensé (commandes traitées). Tiers : Bronze → Argent (50 000 F) → Or (200 000 F). Récompensez vos clients Or avec des codes promo exclusifs !
-            </p>
-          </div>
-
-          {/* Client list */}
-          <div>
-            <p className="font-bold text-white mb-3">Top clients ({clients.length})</p>
-            {clients.length === 0 ? (
-              <p className="text-sm text-center py-8 rounded-2xl" style={{ background: "var(--bg-card)", color: "var(--text-muted)" }}>
-                Aucun client avec commande traitée pour l&apos;instant
-              </p>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {clients.map((c, i) => {
-                  const ts = TIER_STYLE[c.tier] ?? TIER_STYLE.Bronze;
-                  return (
-                    <div key={c.key} className="flex items-center gap-3 p-4 rounded-2xl" style={{ background: "var(--bg-card)", border: "1px solid var(--border)" }}>
-                      <span className="shrink-0 w-7 text-center font-black text-sm" style={{ color: "var(--text-muted)" }}>{i + 1}</span>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <p className="font-black text-white text-sm truncate">{c.name}</p>
-                          <span className="text-xs font-black px-2 py-0.5 rounded-full" style={{ background: ts.bg, color: ts.color }}>{c.tier}</span>
-                        </div>
-                        <p className="text-xs truncate" style={{ color: "var(--text-muted)" }}>{c.email || c.phone}</p>
-                      </div>
-                      <div className="shrink-0 text-right">
-                        <p className="text-sm font-black" style={{ color: "var(--gold)" }}>{c.totalSpent.toLocaleString("fr-FR")} F</p>
-                        <p className="text-xs" style={{ color: "var(--text-muted)" }}>{c.points} pts · {c.doneOrders} cmd</p>
-                      </div>
-                      {c.phone && (
-                        <a href={`https://wa.me/${c.phone.replace(/\D/g, "")}`} target="_blank" rel="noopener noreferrer"
-                          className="shrink-0 w-9 h-9 rounded-xl flex items-center justify-center text-white" style={{ background: "#25D366" }}>💬</a>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </div>
+        <p className="text-sm text-white/60">Ouverture des clients…</p>
       )}
 
       {tab === "report" && (

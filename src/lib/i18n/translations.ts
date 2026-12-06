@@ -13,6 +13,8 @@ export const T: TranslationMap = {
   "nav.about":    { fr: "À propos",   en: "About" },
   "auth.signin.title":    { fr: "Bienvenue sur CHREOL EMPIRE", en: "Welcome to CHREOL EMPIRE" },
   "auth.signin.subtitle": { fr: "Connectez-vous pour suivre vos commandes et profiter de nos offres exclusives.", en: "Sign in to track your orders and enjoy our exclusive offers." },
+  "auth.signup.title":    { fr: "Créer mon compte", en: "Create my account" },
+  "auth.signup.subtitle": { fr: "Rejoignez Chreol Empire pour suivre vos commandes.", en: "Join Chreol Empire to track your orders." },
 
   // ── Hero ──
   "hero.badge":       { fr: "Magasin officiel · Cameroun", en: "Official store · Douala, Cameroon" },

@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import Link from "next/link";
+import AdminShell from "@/components/admin/AdminShell";
 
 interface AdminUser {
   id: string;
@@ -12,11 +13,11 @@ interface AdminUser {
 }
 
 export default function AdminUsersPage() {
-  const router = useRouter();
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [total, setTotal] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [query, setQuery] = useState("");
 
   const fetchUsers = async () => {
     setLoading(true);
@@ -51,34 +52,49 @@ export default function AdminUsersPage() {
     }
   }
 
+  const visible = users.filter(user => {
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    return user.email.toLowerCase().includes(q) || (user.name || "").toLowerCase().includes(q);
+  });
+
   return (
+    <AdminShell subscriberCount={total}>
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <h1 className="text-2xl font-black text-white">👥 Utilisateurs</h1>
-          {total !== null && (
-            <span className="rounded-full px-3 py-1 text-xs font-black tabular-nums" style={{ background: "#C9A84C22", color: "var(--gold)" }}>
-              {total} inscrits
-            </span>
-          )}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="text-balance text-2xl font-black tracking-tight sm:text-3xl">Inscrits</h1>
+          <p className="mt-1 text-pretty text-sm text-white/60">
+            Comptes créés sur la boutique. {total !== null ? `${total} au total.` : ""} La suppression retire le compte, pas son numéro d&apos;inscrit.
+          </p>
         </div>
-        <button onClick={fetchUsers} className="text-xs px-4 py-2 rounded-full font-bold"
-          style={{ background: "var(--bg-elevated)", color: "var(--text-secondary)", border: "1px solid var(--border)" }}>
-          🔄 Rafraîchir
+        <div className="flex gap-2">
+        <Link href="/admin" className="inline-flex min-h-11 items-center rounded-full px-5 text-sm font-black text-black transition-transform duration-150 ease-out active:scale-[0.96]" style={{ background: "var(--gold)" }}>Retour</Link>
+        <button onClick={fetchUsers} className="min-h-11 rounded-xl px-4 text-xs font-bold text-white/80 transition-transform duration-150 ease-out active:scale-[0.96]"
+          style={{ background: "#161616", boxShadow: "0 0 0 1px rgba(255,255,255,0.08)" }}>
+          Actualiser
         </button>
-      </div>
+        </div>
+        </div>
+      <input
+        value={query}
+        onChange={event => setQuery(event.target.value)}
+        placeholder="Nom ou email"
+        className="min-h-11 w-full rounded-xl px-4 text-sm text-white outline-none"
+        style={{ background: "#111111", boxShadow: "0 0 0 1px rgba(255,255,255,0.08)" }}
+      />
 
       {error && <p className="text-xs" style={{ color: "#EF4444" }}>{error}</p>}
 
       {loading ? (
         <div className="text-center py-16" style={{ color: "var(--text-muted)" }}>Chargement...</div>
-      ) : users.length === 0 ? (
+      ) : visible.length === 0 ? (
         <div className="text-center py-16 rounded-2xl" style={{ background: "var(--bg-card)", color: "var(--text-muted)" }}>
           Aucun utilisateur trouvé
         </div>
       ) : (
         <div className="flex flex-col gap-3">
-          {users.map(u => (
+          {visible.map(u => (
             <div key={u.id} className="rounded-2xl p-4 flex items-center gap-3"
               style={{ background: "var(--bg-card)", border: "1px solid var(--border)" }}>
               <div className="w-10 h-10 rounded-full flex items-center justify-center font-black text-sm shrink-0"
@@ -103,5 +119,6 @@ export default function AdminUsersPage() {
         </div>
       )}
     </div>
+    </AdminShell>
   );
 }

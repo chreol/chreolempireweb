@@ -30,11 +30,16 @@ export default function Navbar() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [servicesOpen, setServicesOpen] = useState(false);
   const [authMenuOpen, setAuthMenuOpen] = useState(false);
+  const [authReady, setAuthReady] = useState(false);
   const isServicesActive = pathname.startsWith("/services");
   const { data: session, status } = useSession();
   const sessionUser = session?.user as { name?: string | null; email?: string | null; id?: string } | null | undefined;
   const sessionName = sessionUser?.name || sessionUser?.email || "Mon Compte";
   const sessionInitial = sessionName.trim().charAt(0).toUpperCase() || "C";
+  useEffect(() => {
+    setAuthReady(true);
+  }, []);
+
   useEffect(() => {
     function handleKey(e: KeyboardEvent) {
       if ((e.ctrlKey || e.metaKey) && e.key === "k") {
@@ -97,7 +102,7 @@ export default function Navbar() {
         <div className="flex items-center gap-2 shrink-0">
 
           {/* Auth — desktop */}
-          {status !== "loading" && session ? (
+          {authReady && status !== "loading" && session ? (
             <div className="relative">
               <button
                 type="button"
@@ -136,7 +141,7 @@ export default function Navbar() {
               )}
             </div>
           ) : (
-            status !== "loading" && (
+            authReady && status !== "loading" && (
               <Link
                 href="/signin"
                 className="flex items-center gap-2 px-3 py-1.5 rounded-full text-sm font-black transition-[opacity,transform] duration-150 ease-out hover:opacity-80 active:scale-[0.96]"
@@ -251,7 +256,7 @@ export default function Navbar() {
             </Link>
           ))}
           {/* Mobile search + theme + auth */}
-          {status !== "loading" && !session && (
+          {authReady && status !== "loading" && !session && (
             <Link
               href="/signin"
               className="ml-auto shrink-0 inline-flex min-h-11 items-center px-3 rounded-full text-xs font-black"

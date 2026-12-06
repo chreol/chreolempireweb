@@ -1,7 +1,7 @@
 "use client";
 
 import { useSearchParams, useRouter } from "next/navigation";
-import { useState, Suspense, useRef } from "react";
+import { useState, Suspense, useRef, useEffect } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { CONTACT, IMAGES, ORANGE_MONEY_COMMERCE, MTN_MONEY, collectionFee, collectionFeeLabel, isAltPay } from "@/lib/services";
@@ -13,6 +13,7 @@ import { composePhone, phoneFieldError } from "@/lib/cmPhone";
 import PhoneFields from "@/components/PhoneFields";
 import IwopayDebitForm from "@/components/IwopayDebitForm";
 import PayInstruction from "@/components/PayInstruction";
+import { trackGa } from "@/lib/ga";
 
 const PRODUCT_IMAGE: Record<string, string> = {
   psn:          IMAGES.psn,
@@ -126,6 +127,15 @@ function CheckoutInner() {
   const [orderId]                   = useState(() => makeId("CE"));
   const opConfig = OPERATORS.find(o => o.id === selectedOp);
   const notifiedRef = useRef(false);
+
+  useEffect(() => {
+    if (!Number.isFinite(amount) || amount <= 0) return;
+    trackGa("begin_checkout", {
+      currency: "XAF",
+      value: amount,
+      items: [{ item_id: product || service, item_name: label, price: amount, quantity: 1 }],
+    });
+  }, [amount, label, product, service]);
 
   function buildWAMsg() {
     const op = opConfig?.label ?? "Mobile Money";
@@ -248,7 +258,16 @@ function CheckoutInner() {
                   const fee = collectionFee(amount, op.id);
                   setSelectedOp(op.id);
                   setStep("ussd");
-                  if (!notifiedRef.current) { notifiedRef.current = true; sendNotification(op.label, amount, fee, clientPhone); }
+                  if (!notifiedRef.current) {
+                    notifiedRef.current = true;
+                    sendNotification(op.label, amount, fee, clientPhone);
+                    trackGa("purchase", {
+                      transaction_id: orderId,
+                      currency: "XAF",
+                      value: amount + fee,
+                      items: [{ item_id: product || service, item_name: label, price: amount, quantity: 1 }],
+                    });
+                  }
                 }}
                 className="p-5 rounded-2xl flex flex-col items-center gap-3 transition-all hover:scale-[1.02] active:scale-[0.97] disabled:cursor-not-allowed disabled:hover:scale-100"
                 style={{ background: "var(--bg-elevated)", border: `2px solid ${op.color}55`, opacity: op.available ? 1 : 0.55 }}

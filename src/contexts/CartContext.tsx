@@ -3,6 +3,7 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from "react";
 import { track } from "@vercel/analytics";
 import { cartUnitPrice } from "@/config/promoConfig";
+import { trackGa } from "@/lib/ga";
 
 export interface CartItem {
   id: string;
@@ -52,6 +53,11 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
   const addItem = useCallback((item: Omit<CartItem, "qty">) => {
     track("cart_add", { service: item.cardName, price: item.price });
+    trackGa("add_to_cart", {
+      currency: "XAF",
+      value: item.price,
+      items: [{ item_id: item.id, item_name: `${item.cardName} ${item.amount}`.trim(), price: item.price, quantity: 1 }],
+    });
     setItems(prev => {
       const existing = prev.find(i => i.id === item.id);
       if (existing) {

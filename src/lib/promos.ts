@@ -17,7 +17,8 @@ export interface Promo {
   whatsappPrefill: string;
 }
 
-// ── Modifiez ces offres librement — c'est la seule source de vérité ──────────
+// Catalogue de secours. Les offres et codes créés dans l'admin sont lus
+// en direct depuis Supabase par /api/catalog et affichés sur /promo.
 export const PROMOS: Promo[] = [
   {
     id: "psn-20-house-tariff",

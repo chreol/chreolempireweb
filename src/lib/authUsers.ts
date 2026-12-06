@@ -71,9 +71,41 @@ export async function findAuthUserByEmail(email: string): Promise<AuthRecord | n
   return users?.find((user) => user.email === target) ?? null;
 }
 
-function nextSubscriberNumber(users: AuthRecord[]): number {
-  const highest = users.reduce((max, user) => Math.max(max, user.subscriberNumber ?? 0), 0);
-  return Math.max(highest + 1, users.length + 1);
+async function readSignupCounter(auth: { url: string; key: string }): Promise<number> {
+  const response = await fetch(`${auth.url}/storage/v1/object/internal/signup-counter.json`, {
+    headers: { apikey: auth.key, Authorization: `Bearer ${auth.key}` },
+  });
+  if (!response.ok) return 0;
+  const data = await response.json().catch(() => ({})) as { value?: unknown };
+  return readNumber(data.value) ?? 0;
+}
+
+async function writeSignupCounter(auth: { url: string; key: string }, value: number): Promise<void> {
+  await fetch(`${auth.url}/storage/v1/bucket`, {
+    method: "POST",
+    headers: headers(auth.key),
+    body: JSON.stringify({ id: "internal", name: "internal", public: false }),
+  });
+  const response = await fetch(`${auth.url}/storage/v1/object/internal/signup-counter.json`, {
+    method: "POST",
+    headers: {
+      apikey: auth.key,
+      Authorization: `Bearer ${auth.key}`,
+      "Content-Type": "application/json",
+      "x-upsert": "true",
+    },
+    body: JSON.stringify({ value }),
+  });
+  if (!response.ok) console.error("[auth/signup] compteur non enregistré", response.status);
+}
+
+async function reserveSubscriberNumber(auth: { url: string; key: string }, users: AuthRecord[], userId: string): Promise<number> {
+  const others = users.filter((user) => user.id !== userId);
+  const highest = others.reduce((max, user) => Math.max(max, user.subscriberNumber ?? 0), 0);
+  const stored = await readSignupCounter(auth);
+  const number = Math.max(stored + 1, highest + 1, others.length + 1);
+  await writeSignupCounter(auth, Math.max(stored, number));
+  return number;
 }
 
 function formatSubscriberNo(value: number): string {
@@ -134,7 +166,7 @@ export async function announceNewSignup(userId: string, name: string, email: str
   const current = users.find((user) => user.id === userId);
   if (current?.subscriberNumber) return;
 
-  const number = nextSubscriberNumber(users.filter((user) => user.id !== userId));
+  const number = await reserveSubscriberNumber(auth, users, userId);
   const metadata = { ...(current?.metadata ?? {}), full_name: name || current?.name || email.split("@")[0], subscriber_number: number };
   const updated = await fetch(`${auth.url}/auth/v1/admin/users/${userId}`, {
     method: "PUT",

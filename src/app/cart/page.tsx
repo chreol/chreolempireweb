@@ -16,6 +16,7 @@ import PhoneFields from "@/components/PhoneFields";
 import IwopayDebitForm from "@/components/IwopayDebitForm";
 import PayInstruction from "@/components/PayInstruction";
 import { cartUnitPrice } from "@/config/promoConfig";
+import { trackGa } from "@/lib/ga";
 
 const OPERATORS = [
   {
@@ -199,6 +200,14 @@ export default function CartPage() {
       setDupChecking(false);
     }
 
+    const gaItems = items.map((item) => ({
+      item_id: item.id,
+      item_name: `${item.cardName} ${item.amount}`.trim(),
+      price: cartUnitPrice(item),
+      quantity: item.qty,
+    }));
+    trackGa("add_to_cart", { currency: "XAF", value: total, items: gaItems });
+    trackGa("begin_checkout", { currency: "XAF", value: total, items: gaItems });
     setSelectedOp(null);
     setPayStep("choose");
   }
@@ -312,6 +321,12 @@ export default function CartPage() {
 
     saveClientInfo({ name: name || "Client", email, phone });
     saveLastOrder(orderId, email, goodsTotal);
+    trackGa("purchase", {
+      transaction_id: orderId,
+      currency: "XAF",
+      value: payTotal,
+      items: priced.map((item) => ({ item_name: item.name, price: item.price, quantity: item.qty })),
+    });
     clearCart();
     setDone(orderId);
     setLoading(false);
