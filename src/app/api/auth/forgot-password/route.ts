@@ -17,7 +17,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Service indisponible." }, { status: 503 });
     }
 
-    const redirectTo = `${process.env.NEXTAUTH_URL ?? "http://localhost:3000"}/forgot-password`;
+    const redirectTo = `${process.env.NEXTAUTH_URL ?? "https://shop.chreolempire.com"}/reset-password`;
     const supabase = createClient(url, key, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
