@@ -19,9 +19,16 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Le mot de passe doit contenir au moins 8 caractères." }, { status: 400 });
     }
 
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "https://placeholder.supabase.co";
+    const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
+    if (!supabaseServiceKey) {
+      console.error("[auth/register] SUPABASE_SERVICE_ROLE_KEY manquante");
+      return NextResponse.json({ error: "Service de création de compte temporairement indisponible. Veuillez réessayer dans quelques instants." }, { status: 503 });
+    }
+
     const supabase = createSupabaseAdminClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL ?? "https://placeholder.supabase.co",
-      process.env.SUPABASE_SERVICE_ROLE_KEY ?? "placeholder",
+      supabaseUrl,
+      supabaseServiceKey,
       { auth: { persistSession: false, autoRefreshToken: false } },
     );
 
@@ -44,8 +51,13 @@ export async function POST(req: Request) {
     }
 
     if (error) {
-      if (error.message?.toLowerCase().includes("already registered") || error.message?.toLowerCase().includes("already")) {
+      const errorMessage = error.message?.toLowerCase() ?? "";
+      if (errorMessage.includes("already registered") || errorMessage.includes("already")) {
         return NextResponse.json({ error: "Cet email est déjà utilisé." }, { status: 409 });
+      }
+      if (errorMessage.includes("invalid api key") || errorMessage.includes("api key") || errorMessage.includes("jwt")) {
+        // Clé Supabase absente/invalide : message générique côté client (jamais de secret technique).
+        return NextResponse.json({ error: "Service de création de compte temporairement indisponible. Veuillez réessayer dans quelques instants." }, { status: 503 });
       }
       console.error("[auth/register] échec création utilisateur :", error.message);
       return NextResponse.json({ error: error.message ?? "Création du compte impossible." }, { status: 500 });
