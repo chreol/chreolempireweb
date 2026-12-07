@@ -9,7 +9,7 @@ export async function GET(req: NextRequest): Promise<Response> {
   if (!isAuthorizedInternal(req)) return unauthorized();
 
   const sbUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key   = process.env.SUPABASE_SERVICE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
+  const key   = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
   if (!sbUrl) return Response.json({ error: "non configure" }, { status: 503 });
 
   const email = new URL(req.url).searchParams.get("email")?.trim().toLowerCase();

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Modal from "@/components/admin/Modal";
 import { patchForWorkflow, workflowOf, type OrderWorkflow } from "@/lib/orderWorkflow";
+import { paymentProcedureText } from "@/lib/services";
 
 export interface AdminOrderView {
   id: string;
@@ -17,6 +18,7 @@ export interface AdminOrderView {
   created_at: string;
   cost?: number | null;
   profit?: number | null;
+  proof_url?: string | null;
   details?: unknown;
 }
 
@@ -181,6 +183,18 @@ export default function OrderDetailsModal({
     }
   }
 
+  const paymentDetails = asRecord(details.payment_details);
+  const procedure = paymentProcedureText(Object.fromEntries(Object.entries(paymentDetails).map(([key, value]) => [key, String(value ?? "")])));
+  const fee = Number(details.operatorFee ?? 0);
+  const feeLabel = String(details.operatorFeeLabel ?? "");
+  const feeTitle = /1[,.]5/.test(feeLabel) || String(order.payment_method).toUpperCase().includes("MTN")
+    ? "Dont frais de retrait (1,5 %)"
+    : feeLabel
+      ? `Dont ${feeLabel}`
+      : "Dont frais de retrait (1,5 %)";
+  const shownCost = Number(order.cost ?? details.cost ?? 0);
+  const shownProfit = Number(order.profit ?? details.profit ?? (Number(order.total || 0) - shownCost));
+  const proof = order.proof_url || (typeof details.payment_proof_url === "string" ? details.payment_proof_url : "");
   const dateLabel = order.created_at
     ? new Date(order.created_at).toLocaleString("fr-FR", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })
     : "—";
@@ -228,6 +242,23 @@ export default function OrderDetailsModal({
           );
         })}
       </div>
+
+      <section className="mt-4 rounded-2xl p-4" style={{ background: "#111111", boxShadow: "0 0 0 1px rgba(255,255,255,0.08)" }}>
+        <p className="text-xs font-bold uppercase tracking-wider mb-3" style={{ color: "var(--text-muted)" }}>Informations de paiement</p>
+        <p className="text-sm text-white"><span style={{ color: "var(--text-muted)" }}>Mode choisi : </span><strong>{String(details.payment_label || order.payment_method || "—")}</strong></p>
+        <p className="mt-2 text-sm text-white"><span style={{ color: "var(--text-muted)" }}>Procédure affichée au client : </span>{procedure || "—"}</p>
+        <p className="mt-3 text-sm font-black text-white" style={{ fontVariantNumeric: "tabular-nums" }}>Montant à encaisser (frais inclus) : {Number(order.total || 0).toLocaleString("fr-FR")} FCFA</p>
+        <p className="mt-1 text-sm text-white/80" style={{ fontVariantNumeric: "tabular-nums" }}>{feeTitle} : {Number.isFinite(fee) ? fee.toLocaleString("fr-FR") : "0"} FCFA</p>
+        <p className="mt-1 text-sm text-white/80" style={{ fontVariantNumeric: "tabular-nums" }}>Coût réel : {Number.isFinite(shownCost) ? shownCost.toLocaleString("fr-FR") : "0"} FCFA</p>
+        <p className="mt-1 text-sm font-bold" style={{ color: "var(--gold)", fontVariantNumeric: "tabular-nums" }}>Bénéfice : {Number.isFinite(shownProfit) ? shownProfit.toLocaleString("fr-FR") : "0"} FCFA</p>
+        {proof ? (
+          <a href={proof} target="_blank" rel="noopener noreferrer" className="mt-3 inline-flex min-h-11 items-center rounded-full px-4 text-sm font-black text-black" style={{ background: "var(--gold)" }}>
+            Voir la capture
+          </a>
+        ) : (
+          <p className="mt-3 text-xs text-amber-200">Aucune capture jointe.</p>
+        )}
+      </section>
 
       <p className="text-xs mt-3 break-all" style={{ color: "var(--text-muted)" }}>
         Lien source : {sourceUrl

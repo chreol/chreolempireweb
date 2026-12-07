@@ -2,7 +2,7 @@ export const runtime = "edge";
 
 import { isAuthorizedInternal, unauthorized } from "@/lib/internalAuth";
 import { normalizeOrderPhone, toWhatsAppNumber } from "@/lib/cmPhone";
-import { CONTACT, ORANGE_MONEY_COMMERCE, MTN_MONEY, collectionFee } from "@/lib/services";
+import { CONTACT, ORANGE_MONEY_COMMERCE, MTN_MONEY, collectionFee, paymentDetailsFor, paymentMethodCode } from "@/lib/services";
 import { authoritativeUnitPrice } from "@/config/promoConfig";
 import { insertOrderWithMargin } from "@/lib/orderMargin";
 
@@ -90,6 +90,17 @@ export interface NotifyPayload {
   currency?: "XAF" | "USD";
   /** userId NextAuth (null en mode invité) */
   userId?: string | null;
+  /** Opérateur réellement choisi dans la popup (mtn / orange), même si paymentMethod reste Crypto. */
+  collectionOperator?: string;
+  /** Montant service avant frais de retrait opérateur. */
+  serviceTotal?: number;
+  /** Frais de retrait / commission opérateur ajoutés au dépôt. */
+  operatorFee?: number;
+  operatorFeeLabel?: string;
+  /** Montant exact à déposer (service + frais opérateur). */
+  depositAmount?: number;
+  /** URL publique de la capture, déjà envoyée avant la notification. */
+  paymentProofUrl?: string;
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -121,6 +132,17 @@ function publicSourceUrl(raw: string | undefined): string | undefined {
   }
 }
 
+function detectOperator(p: NotifyPayload): "mtn" | "orange" | null {
+  const hint = `${p.paymentMethod ?? ""} ${p.collectionOperator ?? ""}`.toLowerCase();
+  if (hint.includes("mtn")) return "mtn";
+  if (hint.includes("orange")) return "orange";
+  return null;
+}
+
+function operatorFeeLabel(operator: "mtn" | "orange"): string {
+  return operator === "mtn" ? "frais de retrait MTN (1,5%)" : "frais Orange Money (1%)";
+}
+
 function pricedTotal(p: NotifyPayload): NotifyPayload {
   if (p.flow === "sell") return p;
   const items = p.items.map((item) => ({
@@ -128,27 +150,64 @@ function pricedTotal(p: NotifyPayload): NotifyPayload {
     qty: Math.max(1, Math.round(Number(item.qty) || 1)),
     price: authoritativeUnitPrice(item),
   }));
-  const repriced = items.some((item, index) => item.price !== Math.round(Number(p.items[index]?.price) || 0));
-  const base = items.reduce((sum, item) => sum + item.price * item.qty, 0);
-  if (base <= 0) return repriced ? { ...p, items } : p;
-  const method = p.paymentMethod.toLowerCase();
-  const operator = method.includes("mtn") ? "mtn" : method.includes("orange") ? "orange" : null;
-  const fee = operator ? collectionFee(base, operator) : 0;
-  if (!operator || fee <= 0) return repriced ? { ...p, items, total: base } : p;
-  const label = operator === "mtn" ? "frais de retrait MTN (1,5%)" : "frais Orange Money (1%)";
+  const itemBase = items.reduce((sum, item) => sum + item.price * item.qty, 0);
   const posted = Math.round(Number(p.total) || 0);
-  // Le client a envoyé le prix catalogue : le serveur ajoute les frais opérateur.
-  if (posted === base) {
-    return { ...p, items, total: base + fee, commission: fee, commissionLabel: label };
+  const postedCommission = Math.round(Number(p.commission) || 0);
+  const operator = detectOperator(p);
+  if (!operator || itemBase <= 0 && posted <= 0) {
+    const total = posted > 0 ? posted : itemBase;
+    return { ...p, items, total, serviceTotal: total, operatorFee: 0, depositAmount: total };
   }
-  // Le total inclut déjà exactement ces frais : on aligne le libellé.
-  if (posted === base + fee && (!p.commission || p.commission === fee)) {
-    return { ...p, items, total: posted, commission: fee, commissionLabel: label };
+
+  const label = operatorFeeLabel(operator);
+  const feeOf = (amount: number) => collectionFee(amount, operator);
+  const candidates = [itemBase];
+  if (postedCommission > 0 && postedCommission !== feeOf(itemBase)) candidates.push(itemBase + postedCommission);
+  if (posted > 0) candidates.push(posted);
+
+  let serviceTotal = posted > itemBase ? posted : (itemBase > 0 ? itemBase : posted);
+  let operatorFee = feeOf(serviceTotal);
+  let alreadyIncluded = false;
+  for (const base of candidates) {
+    if (base <= 0) continue;
+    const fee = feeOf(base);
+    if (fee > 0 && posted === base + fee) {
+      serviceTotal = base;
+      operatorFee = fee;
+      alreadyIncluded = true;
+      break;
+    }
   }
-  if (repriced) {
-    return { ...p, items, total: base + fee, commission: fee, commissionLabel: label };
-  }
-  return p;
+
+  const depositAmount = alreadyIncluded ? posted : serviceTotal + operatorFee;
+  const commissionIsOperator = postedCommission > 0 && postedCommission === operatorFee;
+  return {
+    ...p,
+    items,
+    total: depositAmount,
+    serviceTotal,
+    operatorFee,
+    operatorFeeLabel: operatorFee > 0 ? label : undefined,
+    depositAmount,
+    commission: commissionIsOperator ? operatorFee : (postedCommission || undefined),
+    commissionLabel: commissionIsOperator ? label : (postedCommission ? p.commissionLabel : undefined),
+  };
+}
+
+function articleAmount(p: NotifyPayload): number {
+  const serviceFee = p.commission && p.commission !== p.operatorFee ? p.commission : 0;
+  if (typeof p.serviceTotal === "number") return Math.max(0, p.serviceTotal - serviceFee);
+  const extra = p.operatorFee && p.operatorFee !== p.commission ? p.operatorFee : 0;
+  return Math.max(0, p.total - (p.commission ?? 0) - extra);
+}
+
+function operatorFeeHtml(p: NotifyPayload): string {
+  if (!p.operatorFee || p.operatorFee <= 0 || p.operatorFee === p.commission) return "";
+  const label = p.operatorFeeLabel ?? "Frais opérateur";
+  return `<tr style="background:#FFFBEB">
+    <td style="padding:10px 20px;font-size:12px;color:#92400E;border-bottom:1px dashed #FDE68A">${esc(label)}</td>
+    <td style="padding:10px 20px;font-size:12px;font-weight:700;color:#EF4444;text-align:right;border-bottom:1px dashed #FDE68A">+ ${p.operatorFee.toLocaleString("fr-FR")} FCFA</td>
+  </tr>`;
 }
 
 function formatDate(): string {
@@ -594,12 +653,13 @@ function buildAdminEmail(p: NotifyPayload, markDoneUrl: string, markCancelUrl: s
         ${p.commission ? `
         <tr>
           <td style="padding:12px 20px;font-size:13px;color:#92400E;border-bottom:1px dashed #FCD34D">Montant articles</td>
-          <td style="padding:12px 20px;font-size:13px;font-weight:700;color:#B45309;text-align:right;white-space:nowrap;border-bottom:1px dashed #FCD34D">${(p.total - p.commission).toLocaleString("fr-FR")} FCFA</td>
+          <td style="padding:12px 20px;font-size:13px;font-weight:700;color:#B45309;text-align:right;white-space:nowrap;border-bottom:1px dashed #FCD34D">${articleAmount(p).toLocaleString("fr-FR")} FCFA</td>
         </tr>
         <tr>
           <td style="padding:12px 20px;font-size:13px;color:#92400E;border-bottom:1px dashed #FCD34D">${esc(p.commissionLabel ?? "Frais de service")}</td>
           <td style="padding:12px 20px;font-size:13px;font-weight:700;color:#EF4444;text-align:right;white-space:nowrap;border-bottom:1px dashed #FCD34D">+ ${p.commission.toLocaleString("fr-FR")} FCFA</td>
-        </tr>` : ""}
+        </tr>
+        ${operatorFeeHtml(p)}` : `${operatorFeeHtml(p)}`}
         <tr>
           <td style="padding:18px 20px;font-size:14px;font-weight:900;color:#78350F">
             ${p.flow === "sell" ? "FCFA À VERSER AU CLIENT" : "MONTANT À PERCEVOIR DU CLIENT"}
@@ -779,12 +839,13 @@ function buildClientEmail(p: NotifyPayload): string {
         ${!isSell && p.commission ? `
         <tr style="background:#FFFBEB">
           <td style="padding:10px 20px;font-size:12px;color:#92400E;border-bottom:1px dashed #FDE68A">Montant articles</td>
-          <td style="padding:10px 20px;font-size:12px;font-weight:700;color:#B45309;text-align:right;border-bottom:1px dashed #FDE68A">${(p.total - p.commission).toLocaleString("fr-FR")} FCFA</td>
+          <td style="padding:10px 20px;font-size:12px;font-weight:700;color:#B45309;text-align:right;border-bottom:1px dashed #FDE68A">${articleAmount(p).toLocaleString("fr-FR")} FCFA</td>
         </tr>
         <tr style="background:#FFFBEB">
           <td style="padding:10px 20px;font-size:12px;color:#92400E;border-bottom:1px dashed #FDE68A">${esc(p.commissionLabel ?? "Frais de service")}</td>
           <td style="padding:10px 20px;font-size:12px;font-weight:700;color:#EF4444;text-align:right;border-bottom:1px dashed #FDE68A">+ ${p.commission.toLocaleString("fr-FR")} FCFA</td>
-        </tr>` : ""}
+        </tr>
+        ${operatorFeeHtml(p)}` : `${operatorFeeHtml(p)}`}
         <tr style="background:#FFFBEB">
           <td style="padding:14px 20px;font-size:14px;font-weight:900;color:#78350F">${isSell ? "MONTANT QUE VOUS RECEVEZ" : "TOTAL À RÉGLER"}</td>
           <td style="padding:14px 20px;font-size:24px;font-weight:900;color:#B45309;text-align:right;white-space:nowrap">${p.total.toLocaleString("fr-FR")} FCFA${p.commission ? `<div style="font-size:12px;font-weight:700;color:#92400E;margin-top:4px">dont ${esc(p.commissionLabel ?? "frais")} : ${p.commission.toLocaleString("fr-FR")} FCFA</div>` : ""}</td>
@@ -986,8 +1047,9 @@ function buildTelegramMsg(p: NotifyPayload): string {
     `📦 <b>Commande :</b>`,
     itemLines,
     ``,
-    `💰 <b>${p.flow === "sell" ? "À RECEVOIR" : "TOTAL"} : ${p.total.toLocaleString("fr-FR")} FCFA</b>`,
-    p.commission ? `🧾 dont ${esc(p.commissionLabel ?? "frais de service")} : ${p.commission.toLocaleString("fr-FR")} FCFA` : "",
+    `💰 <b>${p.flow === "sell" ? "À RECEVOIR" : "MONTANT À ENCAISSER"} : ${p.total.toLocaleString("fr-FR")} FCFA</b>`,
+    p.operatorFee ? `💳 Dont ${esc(p.operatorFeeLabel ?? "frais opérateur")} : ${p.operatorFee.toLocaleString("fr-FR")} FCFA` : "",
+    p.commission && p.commission !== p.operatorFee ? `🧾 dont ${esc(p.commissionLabel ?? "frais de service")} : ${p.commission.toLocaleString("fr-FR")} FCFA` : "",
     ...paymentTelegramLines(p),
     p.campayReference ? `🔑 Réf. Campay : <code>${esc(p.campayReference)}</code>` : "",
     ``,
@@ -1007,68 +1069,105 @@ async function sendTelegram(p: NotifyPayload, markDoneUrl: string, markCancelUrl
     return 0;
   }
 
-  const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      chat_id: chatId,
-      text: buildTelegramMsg(p),
-      parse_mode: "HTML",
-      disable_web_page_preview: true,
-      reply_markup: {
-        inline_keyboard: [
-          [
-            { text: "💬 WhatsApp client", url: `https://wa.me/${toWaNumber(p.clientPhone)}` },
-            { text: "✅ Traité", url: markDoneUrl },
+  try {
+    console.log("[notify-order] Tentative d'envoi Telegram...", { ref: p.orderId.slice(-8).toUpperCase(), chatId });
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: buildTelegramMsg(p),
+        parse_mode: "HTML",
+        disable_web_page_preview: true,
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: "💬 WhatsApp client", url: `https://wa.me/${toWaNumber(p.clientPhone)}` },
+              { text: "✅ Traité", url: markDoneUrl },
+            ],
+            [
+              { text: "❌ Annuler (60 min)", url: markCancelUrl },
+            ],
           ],
-          [
-            { text: "❌ Annuler (60 min)", url: markCancelUrl },
-          ],
-        ],
-      },
-    }),
-    signal: AbortSignal.timeout(6000),
-  });
-  return res.status;
+        },
+      }),
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => "");
+      console.error(`[notify-order] Erreur Telegram (${res.status}):`, errBody.slice(0, 500));
+    }
+    return res.status;
+  } catch (error) {
+    console.error("[notify-order] Tentative d'envoi Telegram échouée (exception):", error);
+    return 500;
+  }
 }
 
 // ── Supabase order save ───────────────────────────────────────────────────────
 
-async function saveOrderToSupabase(p: NotifyPayload): Promise<void> {
+async function saveOrderToSupabase(p: NotifyPayload): Promise<boolean> {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  if (!url || !key) return;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY
+    || process.env.SUPABASE_SERVICE_KEY
+    || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+    || "";
+  if (!url || !key) {
+    console.error("[notify-order] Supabase non configuré (URL ou clé manquante)");
+    return false;
+  }
 
   const summary = p.items.map(i => `${i.name} ×${i.qty}`).join(", ");
   const service = p.sourceUrl?.split("/").filter(Boolean).pop() ?? "whatsapp";
 
-  await insertOrderWithMargin(url, key, {
-    id:             p.orderId,
-    type:           "achat",
-    summary,
-    total:          p.total,
-    payment_method: p.paymentMethod,
-    item_count:     p.items.length,
-    client_name:    p.clientName,
-    client_email:   p.clientEmail,
-    client_phone:   p.clientPhone,
-    client_city:    "Douala",
-    status:         "pending",
-    payment_status: "manual",
-    payment_auto:   false,
-    details: {
-      service,
-      flow: p.flow ?? null,
-      sourceUrl: p.sourceUrl ?? null,
-      items: p.items,
-      commission: p.commission ?? 0,
-      cryptoWallet: p.cryptoWallet ?? null,
-      cryptoNetwork: p.cryptoNetwork ?? null,
-      paypalEmail: CONTACT.paypalEmail,
-      payoutTarget: p.payoutTarget ?? null,
-      userId: p.userId ?? null,
-    },
-  }, service).catch(() => {});
+  const paymentDetails = paymentDetailsFor(p.collectionOperator || p.paymentMethod, p);
+  try {
+    console.log("[notify-order] Sauvegarde commande Supabase...", { orderId: p.orderId, total: p.total });
+    const ok = await insertOrderWithMargin(url, key, {
+      id:             p.orderId,
+      type:           "achat",
+      summary,
+      total:          p.total,
+      payment_method: paymentMethodCode(p.collectionOperator || p.paymentMethod) || p.paymentMethod,
+      item_count:     p.items.length,
+      client_name:    p.clientName,
+      client_email:   p.clientEmail,
+      client_phone:   p.clientPhone,
+      client_city:    "Douala",
+      status:         "pending",
+      payment_status: "manual",
+      payment_auto:   false,
+      details: {
+        service,
+        flow: p.flow ?? null,
+        sourceUrl: p.sourceUrl ?? null,
+        items: p.items,
+        commission: p.commission ?? 0,
+        commissionLabel: p.commissionLabel ?? null,
+        serviceTotal: p.serviceTotal ?? p.total,
+        operatorFee: p.operatorFee ?? 0,
+        operatorFeeLabel: p.operatorFeeLabel ?? null,
+        depositAmount: p.depositAmount ?? p.total,
+        collectionOperator: p.collectionOperator ?? null,
+        cryptoWallet: p.cryptoWallet ?? null,
+        cryptoNetwork: p.cryptoNetwork ?? null,
+        paypalEmail: CONTACT.paypalEmail,
+        payoutTarget: p.payoutTarget ?? null,
+        userId: p.userId ?? null,
+        payment_code: paymentMethodCode(p.collectionOperator || p.paymentMethod),
+        payment_label: p.paymentMethod,
+        payment_details: paymentDetails,
+        payment_proof_url: p.paymentProofUrl || null,
+      },
+    }, service);
+    if (!ok) {
+      console.error("[notify-order] Échec sauvegarde commande Supabase:", p.orderId);
+    }
+    return ok;
+  } catch (error) {
+    console.error("[notify-order] Exception sauvegarde commande Supabase:", error);
+    return false;
+  }
 }
 
 // ── Route handler ─────────────────────────────────────────────────────────────
@@ -1125,7 +1224,7 @@ export async function POST(request: Request): Promise<Response> {
   //    plus considérés comme des doublons.
   let duplicateOrder = false;
   const sbUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const sbKey = process.env.SUPABASE_SERVICE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
+  const sbKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
   if (sbUrl && sbKey) {
     try {
       const since = new Date(Date.now() - 30 * 60 * 1000).toISOString();
@@ -1166,54 +1265,66 @@ export async function POST(request: Request): Promise<Response> {
     buildMarkDoneUrl(p, "cancel"),
   ]);
 
-  // Save to Supabase (fire & forget — n'affecte pas la réponse)
-  saveOrderToSupabase(p);
+  // Save to Supabase avant notifications (try/catch strict : n'empêche jamais l'envoi des notifications)
+  const saved = await saveOrderToSupabase(p);
 
-  const [adminResult, clientResult, telegramResult] = await Promise.allSettled([
-    fetch("https://api.brevo.com/v3/smtp/email", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "api-key": brevoKey },
-      body: JSON.stringify({
-        sender,
-        to: [{ email: adminMail, name: "Chreol Empire Admin" }],
-        subject: p.flow === "sell"
-          ? `💸 Vente PayPal #${ref} — ${(p.eurAmount ?? 0).toFixed(2)}€ → ${p.total.toLocaleString("fr-FR")} FCFA`
-          : `🛍️ Commande #${ref} — ${p.total.toLocaleString("fr-FR")} FCFA via ${p.paymentMethod}`,
-        htmlContent: buildAdminEmail(p, markDoneUrl, markCancelUrl),
-      }),
-    }),
-    fetch("https://api.brevo.com/v3/smtp/email", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "api-key": brevoKey },
-      body: JSON.stringify({
-        sender,
-        to: [{ email: p.clientEmail, name: p.clientName }],
-        subject: p.flow === "sell"
-          ? `💸 Vente PayPal #${ref} — envoyez ${(p.eurAmount ?? 0).toFixed(2)}€`
-          : `✅ Commande confirmée #${ref} — Chreol Empire`,
-        htmlContent: buildClientEmail(p),
-      }),
-    }),
+  const [adminStatus, clientStatus, telegramStatus] = await Promise.all([
+    (async (): Promise<number> => {
+      try {
+        console.log("[notify-order] Tentative d'envoi email admin...", { ref, to: adminMail });
+        const res = await fetch("https://api.brevo.com/v3/smtp/email", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "api-key": brevoKey },
+          body: JSON.stringify({
+            sender,
+            to: [{ email: adminMail, name: "Chreol Empire Admin" }],
+            subject: p.flow === "sell"
+              ? `💸 Vente PayPal #${ref} — ${(p.eurAmount ?? 0).toFixed(2)}€ → ${p.total.toLocaleString("fr-FR")} FCFA`
+              : `🛍️ Commande #${ref} — ${p.total.toLocaleString("fr-FR")} FCFA via ${p.paymentMethod}`,
+            htmlContent: buildAdminEmail(p, markDoneUrl, markCancelUrl),
+          }),
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!res.ok) {
+          const errText = await res.text().catch(() => "");
+          console.error(`[notify-order] Tentative d'envoi email admin échouée (${res.status}):`, errText.slice(0, 500));
+        }
+        return res.status;
+      } catch (error) {
+        console.error("[notify-order] Tentative d'envoi email admin erreur:", error);
+        return 500;
+      }
+    })(),
+    (async (): Promise<number> => {
+      try {
+        console.log("[notify-order] Tentative d'envoi email client...", { ref, to: p.clientEmail });
+        const res = await fetch("https://api.brevo.com/v3/smtp/email", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "api-key": brevoKey },
+          body: JSON.stringify({
+            sender,
+            to: [{ email: p.clientEmail, name: p.clientName }],
+            subject: p.flow === "sell"
+              ? `💸 Vente PayPal #${ref} — envoyez ${(p.eurAmount ?? 0).toFixed(2)}€`
+              : `✅ Commande confirmée #${ref} — Chreol Empire`,
+            htmlContent: buildClientEmail(p),
+          }),
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!res.ok) {
+          const errText = await res.text().catch(() => "");
+          console.error(`[notify-order] Tentative d'envoi email client échouée (${res.status}):`, errText.slice(0, 500));
+        }
+        return res.status;
+      } catch (error) {
+        console.error("[notify-order] Tentative d'envoi email client erreur:", error);
+        return 500;
+      }
+    })(),
     sendTelegram(p, markDoneUrl, markCancelUrl),
   ]);
 
-  const adminStatus    = adminResult.status    === "fulfilled" ? adminResult.value.status    : 500;
-  const clientStatus   = clientResult.status   === "fulfilled" ? clientResult.value.status   : 500;
-  const telegramStatus = telegramResult.status === "fulfilled" ? telegramResult.value        : 500;
+  console.log(`[notify-order] ref=${ref} saved=${saved} flow=${p.flow ?? "n/a"} total=${p.total} admin=${adminStatus} client=${clientStatus} telegram=${telegramStatus}`);
 
-  // Log du corps de réponse en cas d'échec : indispensable pour diagnostiquer
-  // un expéditeur Brevo non validé ou un chat Telegram non autorisé.
-  if (adminStatus >= 300 && adminResult.status === "fulfilled") {
-    console.error(`[notify-order] admin email ${adminStatus}: ${(await adminResult.value.text().catch(() => "")).slice(0, 300)}`);
-  }
-  if (clientStatus >= 300 && clientResult.status === "fulfilled") {
-    console.error(`[notify-order] client email ${clientStatus}: ${(await clientResult.value.text().catch(() => "")).slice(0, 300)}`);
-  }
-  if (telegramStatus >= 300 && telegramResult.status === "fulfilled") {
-    console.error(`[notify-order] telegram ${telegramStatus}`);
-  }
-
-  console.log(`[notify-order] ref=${ref} flow=${p.flow ?? "n/a"} total=${p.total} admin=${adminStatus} client=${clientStatus} telegram=${telegramStatus}`);
-
-  return Response.json({ ok: true, ref, admin: adminStatus, client: clientStatus, telegram: telegramStatus });
+  return Response.json({ ok: true, saved, ref, admin: adminStatus, client: clientStatus, telegram: telegramStatus });
 }

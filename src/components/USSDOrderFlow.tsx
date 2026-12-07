@@ -3,8 +3,9 @@
 import { useState, useEffect } from "react";
 import Image from "next/image";
 import { track } from "@vercel/analytics";
-import { CONTACT, IMAGES, ORANGE_MONEY_COMMERCE, MTN_MONEY, collectionFee, isAltPay } from "@/lib/services";
+import { CONTACT, IMAGES, ORANGE_MONEY_COMMERCE, MTN_MONEY, collectionFee, isAltPay, manualProofRequired } from "@/lib/services";
 import IwopayDebitForm from "@/components/IwopayDebitForm";
+import PaymentProofField, { PROOF_REQUIRED_MESSAGE, proofHelpWhatsApp, uploadPaymentProof } from "@/components/PaymentProofField";
 import PayInstruction from "@/components/PayInstruction";
 
 export interface MerchantInfo {
@@ -19,6 +20,13 @@ export interface MerchantInfo {
 }
 
 type PayOp = "orange" | "mtn" | "iwopay" | "gimac" | "paypal" | "crypto";
+
+export interface PaymentChoice {
+  id: PayOp;
+  label: string;
+  fee: number;
+  due: number;
+}
 
 interface OperatorConfig {
   id: PayOp;
@@ -112,6 +120,8 @@ interface USSDOrderFlowProps {
   getMsg: () => string;
   /** Validation avant ouverture — retourne false pour bloquer */
   onBeforeOpen?: () => boolean;
+  /** Appelé dès que l'opérateur est choisi, avec le montant à déposer (frais inclus). */
+  onOperatorSelected?: (choice: PaymentChoice) => void;
   /** Pré-remplit le prénom (optionnel) */
   prefillPrenom?: string;
   /** Titre de la modale */
@@ -120,6 +130,8 @@ interface USSDOrderFlowProps {
   availableOps?: readonly PayOp[];
   /** Surcharge les informations marchand (nouveau compte, QR code…) */
   merchantOverride?: Partial<Record<PayOp, MerchantInfo>>;
+  /** Identifiant déjà créé avant l'ouverture, pour lier la capture. */
+  getOrderId?: () => string;
   className?: string;
   style?: React.CSSProperties;
   children: React.ReactNode;
@@ -129,10 +141,12 @@ export default function USSDOrderFlow({
   total,
   getMsg,
   onBeforeOpen,
+  onOperatorSelected,
   prefillPrenom,
   title = "Instructions de paiement",
   availableOps,
   merchantOverride,
+  getOrderId,
   className,
   style,
   children,
@@ -142,6 +156,9 @@ export default function USSDOrderFlow({
   const [selectedOp, setSelectedOp] = useState<PayOp | null>(null);
   const [prenom, setPrenom]       = useState(prefillPrenom ?? "");
   const [payLine, setPayLine]     = useState("");
+  const [proofFile, setProofFile] = useState<File | null>(null);
+  const [proofError, setProofError] = useState("");
+  const [proofBusy, setProofBusy] = useState(false);
 
   const payableIds = availableOps ?? (["orange", "mtn", "iwopay", "gimac", "paypal", "crypto"] as const);
   const ops: OperatorConfig[] = OPERATORS
@@ -165,9 +182,15 @@ export default function USSDOrderFlow({
     setPrenom(prefillPrenom ?? "");
     // Un seul opérateur disponible → on saute l'étape de sélection
     if (payableIds.length === 1) {
-      setSelectedOp(payableIds[0]);
+      const only = payableIds[0];
+      setSelectedOp(only);
       setStep("ussd");
       setOpen(true);
+      const chosen = ops.find(o => o.id === only);
+      if (chosen) {
+        const fee = collectionFee(total, chosen.id);
+        onOperatorSelected?.({ id: chosen.id, label: chosen.label, fee, due: total + fee });
+      }
       return;
     }
     setStep("choose");
@@ -182,10 +205,42 @@ export default function USSDOrderFlow({
   function handleChoose(id: PayOp) {
     setSelectedOp(id);
     setStep("ussd");
+    setProofFile(null);
+    setProofError("");
+    const chosen = ops.find(o => o.id === id);
+    if (!chosen) return;
+    const fee = collectionFee(total, chosen.id);
+    onOperatorSelected?.({ id: chosen.id, label: chosen.label, fee, due: total + fee });
   }
 
-  function handleConfirm() {
+  function cancelToWhatsApp() {
+    const id = getOrderId?.().trim() || "en cours";
+    window.open(proofHelpWhatsApp(id), "_blank", "noopener,noreferrer");
+    setOpen(false);
+  }
+
+  async function handleConfirm() {
     if (!opConfig) return;
+    if (manualProofRequired(opConfig.id)) {
+      if (!proofFile) {
+        setProofError(PROOF_REQUIRED_MESSAGE);
+        return;
+      }
+      const orderId = getOrderId?.().trim();
+      if (!orderId) {
+        setProofError(PROOF_REQUIRED_MESSAGE);
+        return;
+      }
+      setProofBusy(true);
+      try {
+        await uploadPaymentProof(orderId, proofFile);
+      } catch (error) {
+        setProofError(error instanceof Error ? error.message : PROOF_REQUIRED_MESSAGE);
+        setProofBusy(false);
+        return;
+      }
+      setProofBusy(false);
+    }
     const p = prenom.trim() || "Client";
     track("whatsapp_open", { context: title, operator: opConfig.label });
     const body = getMsg();
@@ -311,6 +366,11 @@ export default function USSDOrderFlow({
                   direction="in"
                   onLine={setPayLine}
                 />
+                <PaymentProofField
+                  fileName={proofFile?.name ?? ""}
+                  error={proofError}
+                  onFile={(file) => { setProofFile(file); setProofError(""); }}
+                />
                 <div className="flex flex-col gap-1.5">
                   <label className="text-xs font-black uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
                     Votre prénom *
@@ -328,7 +388,8 @@ export default function USSDOrderFlow({
                 <button
                   type="button"
                   onClick={handleConfirm}
-                  className="flex items-center justify-center gap-2 w-full py-4 rounded-full font-black text-white text-sm"
+                  disabled={proofBusy}
+                  className="flex items-center justify-center gap-2 w-full py-4 rounded-full font-black text-white text-sm disabled:opacity-50"
                   style={{ background: "#25D366" }}
                 >
                   <Image src={IMAGES.whatsapp} alt="" width={20} height={20} unoptimized className="shrink-0" />
@@ -340,7 +401,7 @@ export default function USSDOrderFlow({
                       ← Changer d&apos;opérateur
                     </button>
                   )}
-                  <button type="button" onClick={handleClose} className="flex-1 text-xs py-2 rounded-xl font-bold" style={{ color: "#EF4444", background: "#EF444415" }}>
+                  <button type="button" onClick={cancelToWhatsApp} className="flex-1 text-xs py-2 rounded-xl font-bold" style={{ color: "#EF4444", background: "#EF444415" }}>
                     ✕ Annuler
                   </button>
                 </div>
@@ -412,9 +473,15 @@ export default function USSDOrderFlow({
                     className="rounded-xl p-3 text-xs"
                     style={{ background: "#EF444415", border: "1px solid #EF444433", color: "#FCA5A5" }}
                   >
-                    ⚠️ Une fois payé, envoyez la <strong>capture d&apos;écran</strong> de confirmation sur WhatsApp pour déclencher l&apos;envoi immédiat de votre commande.
+                    ⚠️ Joignez la capture du paiement. Sans fichier, la commande ne part pas.
                   </div>
                 </div>
+
+                <PaymentProofField
+                  fileName={proofFile?.name ?? ""}
+                  error={proofError}
+                  onFile={(file) => { setProofFile(file); setProofError(""); }}
+                />
 
                 {/* Prénom */}
                 <div className="flex flex-col gap-1.5">
@@ -437,7 +504,8 @@ export default function USSDOrderFlow({
                   <button
                     type="button"
                     onClick={handleConfirm}
-                    className="flex items-center justify-center gap-2 w-full py-4 rounded-full font-black text-white text-sm transition-[opacity,transform] duration-150 ease-out hover:opacity-85 active:scale-[0.96]"
+                    disabled={proofBusy}
+                    className="flex items-center justify-center gap-2 w-full py-4 rounded-full font-black text-white text-sm transition-[opacity,transform] duration-150 ease-out hover:opacity-85 active:scale-[0.96] disabled:opacity-50"
                     style={{ background: "#25D366" }}
                   >
                     <Image src={IMAGES.whatsapp} alt="" width={20} height={20} unoptimized className="shrink-0" />
@@ -456,7 +524,7 @@ export default function USSDOrderFlow({
                     )}
                     <button
                       type="button"
-                      onClick={handleClose}
+                      onClick={cancelToWhatsApp}
                       className="flex-1 text-xs py-2 rounded-xl font-bold transition-opacity hover:opacity-70"
                       style={{ color: "#EF4444", background: "#EF444415" }}
                     >

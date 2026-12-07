@@ -7,7 +7,12 @@ async function authOk(req: NextRequest) {
   const secret = getAdminSecret();
   return Boolean(secret && await verifyAdminToken(req.cookies.get("admin_token")?.value ?? "", secret));
 }
-function sbKey() { return process.env.SUPABASE_SERVICE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? ""; }
+function sbKey() {
+  return process.env.SUPABASE_SERVICE_ROLE_KEY
+    || process.env.SUPABASE_SERVICE_KEY
+    || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+    || "";
+}
 
 interface OrderRow {
   id: string;

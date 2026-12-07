@@ -91,7 +91,12 @@ function headers(key: string) {
 }
 
 function missingColumn(body: string): boolean {
-  return /cost|profit|payout|PGRST204|schema cache/i.test(body);
+  return /cost|profit|payout|proof_url|PGRST204|schema cache/i.test(body);
+}
+
+function stripOptionalColumns(row: Row): Row {
+  const { proof_url: _proofUrl, cost: _cost, profit: _profit, payout: _payout, ...rest } = row;
+  return rest;
 }
 
 export async function insertOrderWithMargin(url: string, key: string, row: Row, service: string): Promise<boolean> {
@@ -116,27 +121,44 @@ export async function insertOrderWithMargin(url: string, key: string, row: Row, 
     response = await fetch(`${endpoint}?id=eq.${encodeURIComponent(String(row.id))}`, {
       method: "PATCH",
       headers: headers(key),
-      body: JSON.stringify({ cost: margin.cost, profit: margin.profit, payout: margin.payout, details }),
+      body: JSON.stringify({
+        total: row.total,
+        payment_method: row.payment_method,
+        proof_url: row.proof_url,
+        cost: margin.cost,
+        profit: margin.profit,
+        payout: margin.payout,
+        details,
+      }),
     });
   }
   if (response.ok) return true;
 
   const body = await response.text();
   if (!missingColumn(body)) {
-    console.error("[orders] enregistrement marge", response.status);
+    console.error("[orders] enregistrement marge", response.status, body);
     return false;
   }
 
-  const slim = { ...row, details };
+  const slim = { ...stripOptionalColumns(row), details };
   const retry = await fetch(endpoint, { method: "POST", headers: headers(key), body: JSON.stringify(slim) });
   if (retry.status === 409 && row.id) {
     const patched = await fetch(`${endpoint}?id=eq.${encodeURIComponent(String(row.id))}`, {
       method: "PATCH",
       headers: headers(key),
-      body: JSON.stringify({ details }),
+      body: JSON.stringify({
+        total: row.total,
+        payment_method: row.payment_method,
+        details,
+      }),
     });
+    if (!patched.ok) {
+      console.error("[orders] patch fallback", patched.status, await patched.text().catch(() => ""));
+    }
     return patched.ok;
   }
-  if (!retry.ok) console.error("[orders] enregistrement marge", retry.status);
+  if (!retry.ok) {
+    console.error("[orders] enregistrement marge fallback", retry.status, await retry.text().catch(() => ""));
+  }
   return retry.ok;
 }

@@ -5,7 +5,8 @@ import Image from "next/image";
 import { track } from "@vercel/analytics";
 import { useCart } from "@/contexts/CartContext";
 import { supabase } from "@/lib/supabase";
-import { IMAGES, CONTACT, ORANGE_MONEY_COMMERCE, MTN_MONEY, MOMO_OPERATORS, cartLineOutOfStock, collectionFee, collectionFeeLabel, isAltPay } from "@/lib/services";
+import { IMAGES, CONTACT, ORANGE_MONEY_COMMERCE, MTN_MONEY, MOMO_OPERATORS, cartLineOutOfStock, collectionFee, collectionFeeLabel, isAltPay, manualProofRequired, paymentMethodCode } from "@/lib/services";
+import PaymentProofField, { PROOF_REQUIRED_MESSAGE, proofHelpWhatsApp, uploadPaymentProof } from "@/components/PaymentProofField";
 import WAPopover from "@/components/WAPopover";
 import Link from "next/link";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -112,6 +113,10 @@ export default function CartPage() {
   const [selectedOp, setSelectedOp] = useState<OpId | null>(null);
   const [payLine, setPayLine] = useState("");
   const [orderError, setOrderError] = useState("");
+  const [procedureOpen, setProcedureOpen] = useState(false);
+  const [proofFile, setProofFile] = useState<File | null>(null);
+  const [proofError, setProofError] = useState("");
+  const [draftOrderId, setDraftOrderId] = useState("");
 
   // Pré-remplissage depuis localStorage
   const [infoConfirmed, setInfoConfirmed] = useState(false);
@@ -216,8 +221,14 @@ export default function CartPage() {
   async function handleConfirmOrder() {
     if (!selectedOp) return;
     if (loading) return;
+    if (manualProofRequired(selectedOp) && !proofFile) {
+      setProofError(PROOF_REQUIRED_MESSAGE);
+      setProcedureOpen(true);
+      return;
+    }
     setLoading(true);
     setOrderError("");
+    setProofError("");
 
     const clientPhone = composePhone(dial, localPhone);
     if (!clientPhone || !opConfig) {
@@ -275,7 +286,17 @@ export default function CartPage() {
     const payTotal = goodsTotal + fee;
     const opLabel = opConfig.label;
     track("cart_checkout", { items: items.length, total: goodsTotal, operator: opLabel });
-    const orderId = makeId();
+    const orderId = draftOrderId || makeId();
+    let proofUrl = "";
+    if (proofFile && manualProofRequired(selectedOp)) {
+      try {
+        proofUrl = await uploadPaymentProof(orderId, proofFile);
+      } catch (error) {
+        setOrderError(error instanceof Error ? error.message : PROOF_REQUIRED_MESSAGE);
+        setLoading(false);
+        return;
+      }
+    }
 
     void supabase.from("orders").insert({
       id: orderId,
@@ -283,32 +304,46 @@ export default function CartPage() {
       summary,
       total: payTotal,
       item_count: items.length,
-      payment_method: opLabel,
+      payment_method: paymentMethodCode(opLabel),
       status: "pending",
       payment_status: "whatsapp",
       client_name: name || "Client web",
       client_email: email,
+      client_phone: clientPhone,
       client_city: "Douala",
+      details: {
+        payment_proof_url: proofUrl || null,
+        items: priced,
+      },
     }).then(({ error }) => {
       if (error) console.error("[cart-wa] insert:", error.message);
     });
 
-    void fetch("/api/notify-order", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        orderId,
-        clientName: name || "Client",
-        clientEmail: email,
-        clientPhone,
-        paymentMethod: opLabel,
-        sourceUrl: `${window.location.origin}/cart`,
-        items: priced,
-        total: payTotal,
-        commission: fee > 0 ? fee : undefined,
-        commissionLabel: fee > 0 ? collectionFeeLabel(selectedOp ?? "") : undefined,
-      }),
-    }).catch(err => console.error("[cart-wa] notify:", err));
+    try {
+      const notifyRes = await fetch("/api/notify-order", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          orderId,
+          clientName: name || "Client",
+          clientEmail: email,
+          clientPhone,
+          paymentMethod: opLabel,
+          sourceUrl: `${window.location.origin}/cart`,
+          items: priced,
+          total: payTotal,
+          commission: fee > 0 ? fee : undefined,
+          commissionLabel: fee > 0 ? collectionFeeLabel(selectedOp ?? "") : undefined,
+          collectionOperator: selectedOp,
+          paymentProofUrl: proofUrl || undefined,
+        }),
+      });
+      if (!notifyRes.ok) {
+        console.error("[cart-wa] notify failed:", notifyRes.status, await notifyRes.text().catch(() => ""));
+      }
+    } catch (err) {
+      console.error("[cart-wa] notify:", err);
+    }
 
     const waLines = priced.map((i) => (
       `• ${i.name} — ${i.amount} × ${i.qty} = ${(i.price * i.qty).toLocaleString("fr-FR")} FCFA${i.isPromo ? " (promotion)" : ""}`
@@ -570,7 +605,7 @@ export default function CartPage() {
                   <button
                     key={op.id}
                     disabled={!op.available}
-                    onClick={() => { if (!op.available) return; setSelectedOp(op.id); setPayStep("ussd"); }}
+                    onClick={() => { if (!op.available) return; setSelectedOp(op.id); setPayStep("ussd"); setProcedureOpen(true); setProofFile(null); setProofError(""); setDraftOrderId((current) => current || makeId()); }}
                     className="p-4 rounded-2xl flex flex-col items-center gap-3 transition-all hover:scale-[1.02] active:scale-[0.97] disabled:cursor-not-allowed disabled:hover:scale-100"
                     style={{
                       background: "var(--bg-card)",
@@ -615,8 +650,16 @@ export default function CartPage() {
             </p>
           )}
 
-          {!isSell && payStep === "ussd" && opConfig && (
-            <div className="rounded-2xl p-5" style={{ background: "var(--bg-elevated)", border: `2px solid ${opConfig.color}55` }}>
+          {!isSell && payStep === "ussd" && !procedureOpen && (
+            <button type="button" onClick={() => setProcedureOpen(true)} className="w-full min-h-11 rounded-full text-sm font-black text-black" style={{ background: "var(--gold)" }}>
+              Voir la procédure de paiement
+            </button>
+          )}
+
+          {!isSell && payStep === "ussd" && opConfig && procedureOpen && (
+            <div className="fixed inset-0 z-[80] flex items-end justify-center p-4 sm:items-center" style={{ background: "rgba(0,0,0,0.78)" }} onClick={() => setProcedureOpen(false)}>
+            <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl p-5" style={{ background: "var(--bg-elevated)", border: `2px solid ${opConfig.color}55` }} onClick={(event) => event.stopPropagation()}>
+              <button type="button" onClick={() => setProcedureOpen(false)} className="mb-3 ml-auto flex h-8 w-8 items-center justify-center rounded-full text-sm font-black" style={{ background: "#161616", color: "var(--text-muted)" }} aria-label="Fermer">✕</button>
               <div className="flex items-center gap-3 mb-4">
                 <div className="relative w-10 h-10 rounded-xl overflow-hidden shrink-0 flex items-center justify-center font-black" style={{ background: opConfig.image ? undefined : opConfig.color, color: "#fff" }}>
                   {opConfig.image ? <Image src={opConfig.image} alt={opConfig.label} fill style={{ objectFit: "cover" }} unoptimized /> : "💨"}
@@ -634,6 +677,7 @@ export default function CartPage() {
               ) : isAltPay(opConfig.id) ? (
                 <>
                   <PayInstruction kind={opConfig.id} fcfa={total} direction="in" onLine={setPayLine} />
+                  <PaymentProofField fileName={proofFile?.name ?? ""} error={proofError} onFile={(file) => { setProofFile(file); setProofError(""); }} />
                   <button
                     onClick={handleConfirmOrder}
                     disabled={loading}
@@ -697,6 +741,7 @@ export default function CartPage() {
                 </div>
               </div>
 
+              <PaymentProofField fileName={proofFile?.name ?? ""} error={proofError} onFile={(file) => { setProofFile(file); setProofError(""); }} />
               <button
                 onClick={handleConfirmOrder}
                 disabled={loading}
@@ -718,13 +763,18 @@ export default function CartPage() {
                   ← Changer
                 </button>
                 <button
-                  onClick={() => setPayStep(null)}
+                  onClick={() => {
+                    if (manualProofRequired(opConfig.id)) window.open(proofHelpWhatsApp(draftOrderId || "en cours"), "_blank", "noopener,noreferrer");
+                    setPayStep(null);
+                    setProcedureOpen(false);
+                  }}
                   className="flex-1 text-xs py-2 rounded-xl font-bold transition-opacity hover:opacity-70"
                   style={{ color: "#EF4444", background: "#EF444415" }}
                 >
                   ✕ Annuler
                 </button>
               </div>
+            </div>
             </div>
           )}
 

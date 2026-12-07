@@ -5,7 +5,7 @@ import Image from "next/image";
 import { track } from "@vercel/analytics";
 import { useCart } from "@/contexts/CartContext";
 import { CONTACT, GIFT_CARDS, IMAGES, giftCardOutOfStock, giftOfferOutOfStock, itunesOffers, paymentQuote } from "@/lib/services";
-import USSDOrderFlow from "@/components/USSDOrderFlow";
+import USSDOrderFlow, { type PaymentChoice } from "@/components/USSDOrderFlow";
 import PaymentMethodSelector, { resolvePaymentMethod, PAYMENT_LABELS } from "@/components/PaymentMethodSelector";
 import Link from "next/link";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -148,22 +148,28 @@ export default function CartesCadeauxPage() {
     return ok;
   }
 
-  function sendNotification() {
+  function sendNotification(choice?: PaymentChoice) {
     if (!card) return;
     const finalPrice = customPrice ?? amount?.price ?? 0;
     const finalLabel = customPrice ? `${customVal}€ (personnalisé)` : amountLabel ?? "";
     const clientPhone = composePhone(dial, localPhone);
-    if (!clientPhone || !payOp || !PAYMENT_LABELS[payOp]) return;
+    if (!clientPhone) return;
+    const paysByMomo = choice?.id === "mtn" || choice?.id === "orange";
+    const method = choice?.label || (payOp ? PAYMENT_LABELS[payOp] : "");
+    if (!method) return;
     saveClientInfo({ email, phone: clientPhone, name: email.split("@")[0] });
+    const id = orderIdRef.current || `carte-${card.id}-${Date.now()}`;
+    orderIdRef.current = id;
     fetch("/api/notify-order", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        orderId: (() => { const id = `carte-${card.id}-${Date.now()}`; orderIdRef.current = id; return id; })(),
+        orderId: id,
         clientName: email.split("@")[0],
         clientEmail: email,
         clientPhone,
-        paymentMethod: PAYMENT_LABELS[payOp],
+        paymentMethod: method,
+        collectionOperator: paysByMomo ? choice?.id : undefined,
         items: [{ name: `${card.name} [${region}]`, qty: 1, price: finalPrice, amount: `${finalLabel} — ${finalPrice.toLocaleString("fr-FR")} FCFA` }],
         total: finalPrice,
         sourceUrl: window.location.href,
@@ -427,14 +433,14 @@ export default function CartesCadeauxPage() {
               </div>
 
               <div className="flex flex-col gap-2">
-                <USSDOrderFlow
+                <USSDOrderFlow getOrderId={() => orderIdRef.current}
                   total={customPrice ?? amount?.price ?? 0}
                   getMsg={buildMsgPlain}
                   onBeforeOpen={() => {
                     if (!validateContact()) { showToast(tl("gc.enter_email"), "error"); return false; }
-                    sendNotification();
                     return true;
                   }}
+                  onOperatorSelected={sendNotification}
                   className="w-full py-3 rounded-full font-black text-sm text-white flex items-center justify-center gap-2 transition-all hover:opacity-85"
                   style={{ background: "#25D366" }}
                 >

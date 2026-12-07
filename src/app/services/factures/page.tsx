@@ -5,7 +5,7 @@ import Image from "next/image";
 import { track } from "@vercel/analytics";
 import { motion, AnimatePresence } from "framer-motion";
 import { FACTURE_BILLERS, FACTURE_COMMISSION, MOMO_OPERATORS, IMAGES } from "@/lib/services";
-import USSDOrderFlow from "@/components/USSDOrderFlow";
+import USSDOrderFlow, { type PaymentChoice } from "@/components/USSDOrderFlow";
 import PaymentMethodSelector, { resolvePaymentMethod } from "@/components/PaymentMethodSelector";
 import RelatedServices from "@/components/RelatedServices";
 import { useHistory } from "@/contexts/HistoryContext";
@@ -116,15 +116,25 @@ export default function FacturesPage() {
       currency: "FCFA",
       status: "pending",
     });
+    if (!orderIdRef.current) orderIdRef.current = `facture-${biller}-${Date.now()}`;
+    return true;
+  }
+
+  function notifyFacture(choice: PaymentChoice) {
+    const billerName = FACTURE_BILLERS.find(b => b.id === biller)?.name ?? "";
+    const id = orderIdRef.current || `facture-${biller}-${Date.now()}`;
+    orderIdRef.current = id;
+    const paysByMomo = choice.id === "mtn" || choice.id === "orange";
     fetch("/api/notify-order", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        orderId: (() => { const id = `facture-${biller}-${Date.now()}`; orderIdRef.current = id; return id; })(),
+        orderId: id,
         clientName: email.split("@")[0],
         clientEmail: email,
         clientPhone: (idType === "phone" ? identifier : contactPhone).replace(/\D/g, ""),
-        paymentMethod: resolvePaymentMethod(payOp),
+        paymentMethod: choice.label,
+        collectionOperator: paysByMomo ? choice.id : undefined,
         items: [{
           name: `Facture ${billerName}`,
           qty: 1,
@@ -138,7 +148,6 @@ export default function FacturesPage() {
         sourceUrl: window.location.href,
       }),
     }).catch(() => {});
-    return true;
   }
 
   /* === MoMo exchange logic === */
@@ -176,15 +185,26 @@ export default function FacturesPage() {
       currency: "FCFA",
       status: "pending",
     });
+    if (!orderIdRef.current) orderIdRef.current = `momo-${srcOp}-${dstOp}-${Date.now()}`;
+    return true;
+  }
+
+  function notifyMomo(choice: PaymentChoice) {
+    const srcName = MOMO_OPERATORS.find(o => o.id === srcOp)?.name ?? srcOp;
+    const dstName = MOMO_OPERATORS.find(o => o.id === dstOp)?.name ?? dstOp;
+    const id = orderIdRef.current || `momo-${srcOp}-${dstOp}-${Date.now()}`;
+    orderIdRef.current = id;
+    const paysByMomo = choice.id === "mtn" || choice.id === "orange";
     fetch("/api/notify-order", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        orderId: (() => { const id = `momo-${srcOp}-${dstOp}-${Date.now()}`; orderIdRef.current = id; return id; })(),
+        orderId: id,
         clientName: email.split("@")[0],
         clientEmail: email,
         clientPhone: srcPhone,
-        paymentMethod: srcName,
+        paymentMethod: choice.label,
+        collectionOperator: paysByMomo ? choice.id : undefined,
         items: [{
           name: `Échange MoMo ${srcName} → ${dstName}`,
           qty: 1,
@@ -196,7 +216,6 @@ export default function FacturesPage() {
         sourceUrl: window.location.href,
       }),
     }).catch(() => {});
-    return true;
   }
 
   const inputCls  = "w-full px-4 py-3 rounded-2xl text-white text-sm outline-none";
@@ -425,10 +444,11 @@ export default function FacturesPage() {
                 )}
               </div>
 
-              <USSDOrderFlow
+              <USSDOrderFlow getOrderId={() => orderIdRef.current}
                 total={totalFacture}
                 getMsg={buildFactureMsgPlain}
                 onBeforeOpen={handleFactureBeforeOpen}
+                onOperatorSelected={notifyFacture}
                 className="flex-1 py-4 rounded-full font-black text-white text-sm flex items-center justify-center gap-2 transition-[opacity,transform] duration-150 ease-out hover:opacity-85 active:scale-[0.96]"
                 style={{ background: "#25D366" }}
               >
@@ -564,10 +584,11 @@ export default function FacturesPage() {
               </motion.div>
             )}
 
-            <USSDOrderFlow
+            <USSDOrderFlow getOrderId={() => orderIdRef.current}
               total={numMomoAmt}
               getMsg={buildMomoMsgPlain}
               onBeforeOpen={handleMomoBeforeOpen}
+              onOperatorSelected={notifyMomo}
               className="w-full py-4 rounded-full font-black text-white text-sm flex items-center justify-center gap-2 transition-[opacity,transform] duration-150 ease-out hover:opacity-85 active:scale-[0.96]"
               style={{ background: "#25D366" }}
             >

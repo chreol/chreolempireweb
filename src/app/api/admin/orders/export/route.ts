@@ -9,10 +9,11 @@ async function authOk(req: NextRequest): Promise<boolean> {
   return Boolean(secret && await verifyAdminToken(token, secret));
 }
 
-function sbHeaders(write = false) {
-  const serviceKey = process.env.SUPABASE_SERVICE_KEY;
-  const anonKey    = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
-  const key = (write || !serviceKey) ? anonKey : serviceKey;
+function sbHeaders() {
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY
+    || process.env.SUPABASE_SERVICE_KEY
+    || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+    || "";
   return {
     "Content-Type": "application/json",
     apikey: key,
@@ -39,7 +40,7 @@ export async function GET(req: NextRequest): Promise<Response> {
   let endpoint = `${url}/rest/v1/orders?select=id,created_at,type,summary,total,item_count,payment_method,status,payment_status,client_name,client_email,client_phone,client_city&order=created_at.desc&limit=${limit}`;
   if (status && status !== "all") endpoint += `&status=eq.${status}`;
 
-  const res  = await fetch(endpoint, { headers: sbHeaders(false) });
+  const res  = await fetch(endpoint, { headers: sbHeaders() });
   const data = await res.json();
 
   if (!res.ok) {

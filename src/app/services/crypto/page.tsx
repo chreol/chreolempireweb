@@ -7,7 +7,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { CRYPTO_RATES, CRYPTO_NETWORKS, CRYPTO_WALLETS, MOMO_OPERATORS, IMAGES, fcfaToPaypalEur } from "@/lib/services";
 import { saveClientInfo } from "@/lib/clientInfo";
 import WAPopover from "@/components/WAPopover";
-import USSDOrderFlow from "@/components/USSDOrderFlow";
+import USSDOrderFlow, { type PaymentChoice } from "@/components/USSDOrderFlow";
 import RelatedServices from "@/components/RelatedServices";
 import { useCart } from "@/contexts/CartContext";
 import { useHistory } from "@/contexts/HistoryContext";
@@ -160,17 +160,21 @@ export default function CryptoPage() {
     return `📥 ACHAT CRYPTO${ref ? ` — ${ref}` : ""}\nCrypto : ${crypto.name} (${crypto.fullName})\nRéseau : ${network}\nSaisi : ${numAmount.toLocaleString("fr-FR")} ${fiat === "USD" ? "USD" : "FCFA"}\nJe paie : ${typedFcfa.toLocaleString("fr-FR")} FCFA\nÀ recevoir : ${cryptoReceived.toFixed(6)} ${crypto.unit}\n\nWallet : ${walletAddr}\nEmail : ${email}`;
   }
 
-  function sendNotification() {
+  function sendNotification(choice?: PaymentChoice) {
     const op = MOMO_OPERATORS.find(o => o.id === momoOp)?.name ?? momoOp;
+    const paysByMomo = choice?.id === "mtn" || choice?.id === "orange";
+    const id = orderIdRef.current || `crypto-${cryptoId}-${Date.now()}`;
+    orderIdRef.current = id;
     fetch("/api/notify-order", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        orderId: (() => { const id = `crypto-${cryptoId}-${Date.now()}`; orderIdRef.current = id; return id; })(),
+        orderId: id,
         clientName: direction === "sell" ? beneficiary : email.split("@")[0],
         clientEmail: email,
         clientPhone: momoPhone.replace(/\D/g, ""),
         paymentMethod: direction === "sell" ? op : "Crypto",
+        collectionOperator: direction === "buy" && paysByMomo ? choice?.id : undefined,
         items: [{
           name: direction === "sell" ? `Vente ${crypto.name} (${network})` : `Achat ${crypto.name} (${network})`,
           qty: 1,
@@ -571,10 +575,11 @@ export default function CryptoPage() {
             {t("btn.order_wa_direct")}
           </WAPopover>
         ) : (
-          <USSDOrderFlow
+          <USSDOrderFlow getOrderId={() => orderIdRef.current}
             total={typedFcfa}
             getMsg={buildMsgPlain}
-            onBeforeOpen={() => { const errors = applyErrors(); if (Object.keys(errors).length > 0) { showToast(Object.values(errors).filter(Boolean).join(" · "), "error"); return false; } sendNotification(); return true; }}
+            onBeforeOpen={() => { const errors = applyErrors(); if (Object.keys(errors).length > 0) { showToast(Object.values(errors).filter(Boolean).join(" · "), "error"); return false; } return true; }}
+            onOperatorSelected={sendNotification}
             className="w-full py-3 rounded-full font-black text-white text-sm flex items-center justify-center gap-2 transition-[opacity,transform] duration-150 ease-out hover:opacity-85 active:scale-[0.96]"
             style={{ background: "#25D366" }}
           >

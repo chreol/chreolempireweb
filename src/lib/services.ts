@@ -405,6 +405,60 @@ export function isAltPay(id: string | null | undefined): id is "gimac" | "paypal
   return id === "gimac" || id === "paypal" || id === "crypto";
 }
 
+/** Code court enregistré en base. Les e-mails continuent de lire le libellé. */
+export function paymentMethodCode(value: string | null | undefined): string {
+  const raw = (value ?? "").trim().toLowerCase();
+  if (raw.includes("iwopay") || raw.includes("iwomi")) return "IWOPAY";
+  if (raw.includes("orange")) return "ORANGE";
+  if (raw.includes("mtn")) return "MTN";
+  if (raw.includes("crypto")) return "CRYPTO";
+  if (raw.includes("paypal")) return "PAYPAL";
+  if (raw.includes("uba")) return "UBA";
+  if (raw.includes("gimac")) return "GIMAC";
+  return raw ? raw.toUpperCase().slice(0, 24) : "";
+}
+
+/** Iwopay encaisse tout seul : aucune capture n'est demandée. */
+export function manualProofRequired(value: string | null | undefined): boolean {
+  const code = paymentMethodCode(value);
+  return Boolean(code) && code !== "IWOPAY";
+}
+
+export function paymentDetailsFor(
+  value: string | null | undefined,
+  extra?: { cryptoWallet?: string | null; cryptoNetwork?: string | null },
+): Record<string, string> {
+  const code = paymentMethodCode(value);
+  if (code === "MTN" || code === "GIMAC") {
+    return { deposit_number: MTN_MONEY.phoneDisplay, account_name: MTN_MONEY.accountName };
+  }
+  if (code === "ORANGE") {
+    return {
+      merchant_code: ORANGE_MONEY_COMMERCE.merchantCode,
+      merchant_name: ORANGE_MONEY_COMMERCE.merchantName,
+      ussd: ORANGE_MONEY_COMMERCE.ussd,
+    };
+  }
+  if (code === "CRYPTO") {
+    return {
+      crypto_address: (extra?.cryptoWallet ?? "").trim(),
+      crypto_network: (extra?.cryptoNetwork ?? "TRC20").trim() || "TRC20",
+    };
+  }
+  if (code === "PAYPAL") return { paypal_email: CONTACT.paypalEmail };
+  if (code === "UBA") return { instructions: "Paiement UBA selon les instructions affichées au client" };
+  return {};
+}
+
+export function paymentProcedureText(details: Record<string, string> | null | undefined): string {
+  if (!details) return "";
+  if (details.deposit_number) return `Dépôt sur ${details.deposit_number}${details.account_name ? ` (${details.account_name})` : ""}`;
+  if (details.merchant_code) return `Code marchand ${details.merchant_code}${details.ussd ? ` · ${details.ussd}` : ""}`;
+  if (details.crypto_address) return `Wallet ${details.crypto_network || "TRC20"} : ${details.crypto_address}`;
+  if (details.paypal_email) return `PayPal : ${details.paypal_email}`;
+  return details.instructions || "";
+}
+
 export const FACTURE_BILLERS = [
   { id: "canal",     name: "Canal+",    image: IMAGES.canal,      color: "#0071BC", desc: "Abonnement Canal+ Cameroun" },
   { id: "eneo",      name: "Eneo",      image: IMAGES.eneo,       color: "#FFD700", desc: "Facture d'électricité Eneo" },

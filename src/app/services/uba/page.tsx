@@ -6,7 +6,7 @@ import { track } from "@vercel/analytics";
 import { motion, AnimatePresence } from "framer-motion";
 import { UBA_CARDS, UBA_RECHARGE_FEES, IMAGES } from "@/lib/services";
 import { saveClientInfo } from "@/lib/clientInfo";
-import USSDOrderFlow from "@/components/USSDOrderFlow";
+import USSDOrderFlow, { type PaymentChoice } from "@/components/USSDOrderFlow";
 import PaymentMethodSelector, { resolvePaymentMethod } from "@/components/PaymentMethodSelector";
 import RelatedServices from "@/components/RelatedServices";
 import { useCart } from "@/contexts/CartContext";
@@ -177,15 +177,23 @@ export default function UBAPage() {
   function handleRechargeBeforeOpen() {
     const ok = validate();
     if (!ok) { showToast(t("err.fix"), "error"); return false; }
+    return true;
+  }
+
+  function notifyRecharge(choice: PaymentChoice) {
+    const id = orderIdRef.current || `uba-recharge-${Date.now()}`;
+    orderIdRef.current = id;
+    const paysByMomo = choice.id === "mtn" || choice.id === "orange";
     fetch("/api/notify-order", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        orderId: (() => { const id = `uba-recharge-${Date.now()}`; orderIdRef.current = id; return id; })(),
+        orderId: id,
         clientName: fullName || email.split("@")[0],
         clientEmail: email,
         clientPhone: phone,
-        paymentMethod: resolvePaymentMethod(payOp),
+        paymentMethod: choice.label,
+        collectionOperator: paysByMomo ? choice.id : undefined,
         items: [{
           name: "UBA Cameroun — Recharge",
           qty: 1,
@@ -199,7 +207,6 @@ export default function UBAPage() {
         sourceUrl: window.location.href,
       }),
     }).catch(() => {});
-    return true;
   }
 
   const inputCls  = "w-full px-4 py-3 rounded-2xl text-sm outline-none";
@@ -566,10 +573,11 @@ export default function UBAPage() {
                 >
                   🛒 Ajouter au panier
                 </button>
-                <USSDOrderFlow
+                <USSDOrderFlow getOrderId={() => orderIdRef.current}
                   total={total}
                   getMsg={buildRechargeMsgPlain}
                   onBeforeOpen={handleRechargeBeforeOpen}
+                  onOperatorSelected={notifyRecharge}
                   prefillPrenom={fullName}
                   className="w-full py-3 rounded-full font-black text-white text-sm flex items-center justify-center gap-2 transition-[opacity,transform] duration-150 ease-out hover:opacity-85 active:scale-[0.96]"
                   style={{ background: "#25D366" }}

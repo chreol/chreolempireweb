@@ -11,11 +11,12 @@ async function authOk(req: NextRequest): Promise<boolean> {
   return Boolean(secret && await verifyAdminToken(token, secret));
 }
 
-// Service key bypasse les RLS — obligatoire pour SELECT admin
-function sbHeaders(write = false) {
-  const serviceKey = process.env.SUPABASE_SERVICE_KEY;
-  const anonKey    = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
-  const key = (write || !serviceKey) ? anonKey : serviceKey;
+// Service key bypasse les RLS — obligatoire pour SELECT / PATCH admin
+function sbHeaders() {
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY
+    || process.env.SUPABASE_SERVICE_KEY
+    || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+    || "";
   return {
     "Content-Type": "application/json",
     apikey: key,
@@ -35,16 +36,28 @@ export async function GET(req: NextRequest): Promise<Response> {
   const limit = Number.isFinite(requested) ? Math.min(Math.max(requested, 1), 1000) : 100;
 
   let endpoint = `${url}/rest/v1/orders?select=*&order=created_at.desc&limit=${limit}`;
-  if (status && status !== "all") endpoint += `&status=eq.${status}`;
+  if (status && status !== "all") endpoint += `&status=eq.${encodeURIComponent(status)}`;
 
-  const res  = await fetch(endpoint, { headers: sbHeaders(false) });
-  const data = await res.json();
+  try {
+    const res  = await fetch(endpoint, { headers: sbHeaders(), cache: "no-store" });
+    const data = await res.json();
 
-  if (!res.ok) {
-    console.error("[admin/orders GET]", res.status, data);
-    return Response.json({ error: "Erreur Supabase — vérifiez SUPABASE_SERVICE_KEY", detail: data }, { status: 502 });
+    console.log("[admin/orders GET]", {
+      status: status ?? "all",
+      limit,
+      httpStatus: res.status,
+      count: Array.isArray(data) ? data.length : null,
+    });
+
+    if (!res.ok) {
+      console.error("[admin/orders GET] Supabase error:", res.status, data);
+      return Response.json({ error: "Erreur Supabase — vérifiez SUPABASE_SERVICE_ROLE_KEY", detail: data }, { status: 502 });
+    }
+    return Response.json(data);
+  } catch (err) {
+    console.error("[admin/orders GET] Exception:", err);
+    return Response.json({ error: "Erreur réseau Supabase" }, { status: 502 });
   }
-  return Response.json(data);
 }
 
 export async function PATCH(req: NextRequest): Promise<Response> {
@@ -89,7 +102,7 @@ export async function PATCH(req: NextRequest): Promise<Response> {
     if (realCost === null || realCost < 0) return Response.json({ error: "Coût invalide." }, { status: 400 });
     const current = await fetch(
       `${url}/rest/v1/orders?id=eq.${encodeURIComponent(targets[0])}&select=total,details&limit=1`,
-      { headers: sbHeaders(false), cache: "no-store" },
+      { headers: sbHeaders(), cache: "no-store" },
     );
     if (!current.ok) return Response.json({ error: "Commande introuvable" }, { status: 502 });
     const rows = await current.json();
@@ -109,7 +122,7 @@ export async function PATCH(req: NextRequest): Promise<Response> {
   if (typeof internalNote === "string") {
     const current = await fetch(
       `${url}/rest/v1/orders?id=eq.${encodeURIComponent(targets[0])}&select=details&limit=1`,
-      { headers: sbHeaders(false), cache: "no-store" },
+      { headers: sbHeaders(), cache: "no-store" },
     );
     if (!current.ok) return Response.json({ error: "Note non enregistrée" }, { status: 502 });
     const rows = await current.json();
@@ -133,7 +146,7 @@ export async function PATCH(req: NextRequest): Promise<Response> {
     : `id=in.(${targets.map(value => encodeURIComponent(value)).join(",")})`;
   let res = await fetch(`${url}/rest/v1/orders?${filter}`, {
     method: "PATCH",
-    headers: { ...sbHeaders(true), Prefer: "return=minimal" },
+    headers: { ...sbHeaders(), Prefer: "return=minimal" },
     body: JSON.stringify(patch),
   });
   if (!res.ok && (patch.cost !== undefined || patch.profit !== undefined)) {
@@ -142,7 +155,7 @@ export async function PATCH(req: NextRequest): Promise<Response> {
       const { cost: _cost, profit: _profit, ...withoutColumns } = patch;
       res = await fetch(`${url}/rest/v1/orders?${filter}`, {
         method: "PATCH",
-        headers: { ...sbHeaders(true), Prefer: "return=minimal" },
+        headers: { ...sbHeaders(), Prefer: "return=minimal" },
         body: JSON.stringify(withoutColumns),
       });
     }

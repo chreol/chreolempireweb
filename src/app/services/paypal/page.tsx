@@ -662,7 +662,7 @@ export default function PaypalPage() {
             {t("btn.order_wa_direct")}
           </WAPopover>
         ) : (
-          <USSDOrderFlow
+          <USSDOrderFlow getOrderId={() => orderIdRef.current}
             total={buyTotal}
             getMsg={buildMsgPlain}
             onBeforeOpen={() => { const ok = validate(); if (!ok) { showToast(t("err.fix"), "error"); return false; } sendNotification(); return true; }}

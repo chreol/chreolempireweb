@@ -141,7 +141,23 @@ interface Order {
   payment_status?: string | null;
   created_at: string;
   proof_url?: string | null;
-  details?: { sourceUrl?: string; service?: string; flow?: string | null; is_payout_service?: boolean; items?: { name: string; qty: number; price: number }[] };
+  cost?: number | null;
+  profit?: number | null;
+  details?: {
+    sourceUrl?: string;
+    service?: string;
+    flow?: string | null;
+    is_payout_service?: boolean;
+    items?: { name: string; qty: number; price: number }[];
+    operatorFee?: number;
+    operatorFeeLabel?: string;
+    serviceTotal?: number;
+    cost?: number;
+    profit?: number;
+    payment_label?: string;
+    payment_details?: Record<string, string>;
+    payment_proof_url?: string | null;
+  };
 }
 
 const STATUS_LABEL: Record<string, { label: string; color: string; bg: string }> = {
@@ -230,11 +246,22 @@ function AdminDashboard() {
 
   const fetchOrders = useCallback(async () => {
     setLoading(true);
-    const res = await fetch("/api/admin/orders?status=all&limit=1000");
-    if (res.status === 401) { router.push("/admin/login"); return; }
-    const data = await res.json();
-    setOrders(Array.isArray(data) ? data : []);
-    setLoading(false);
+    try {
+      const res = await fetch("/api/admin/orders?status=all&limit=1000", { cache: "no-store" });
+      if (res.status === 401) { router.push("/admin/login"); return; }
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        console.error("[admin] fetchOrders error:", res.status, data);
+        setOrders([]);
+        return;
+      }
+      setOrders(Array.isArray(data) ? data : []);
+    } catch (err) {
+      console.error("[admin] fetchOrders exception:", err);
+      setOrders([]);
+    } finally {
+      setLoading(false);
+    }
   }, [router]);
 
   // eslint-disable-next-line react-hooks/set-state-in-effect -- chargement des commandes (setLoading dans fetchOrders)
@@ -769,37 +796,51 @@ function AdminDashboard() {
                         </div>
 
                         {/* ── Preuve de paiement ── */}
-                        {order.proof_url ? (
-                          <div className="mt-2 rounded-xl overflow-hidden" style={{ border: "1px solid #10B98144" }}>
-                            <div className="flex items-center justify-between px-3 py-2" style={{ background: "#10B98114" }}>
-                              <p className="text-xs font-black" style={{ color: "#10B981" }}>📎 Preuve de paiement</p>
-                              <a href={order.proof_url} target="_blank" rel="noopener noreferrer"
-                                className="text-[10px] font-bold underline" style={{ color: "#10B981" }}>
-                                Ouvrir →
-                              </a>
-                            </div>
-                            <a href={order.proof_url} target="_blank" rel="noopener noreferrer" className="block">
-                              {/* eslint-disable-next-line @next/next/no-img-element */}
-                              <img
-                                src={order.proof_url}
-                                alt="Preuve paiement"
-                                className="w-full max-h-40 object-contain"
-                                style={{ background: "var(--bg-elevated)" }}
-                              />
-                            </a>
-                          </div>
-                        ) : order.status === "pending" && (
-                          <div className="mt-2 px-3 py-2 rounded-xl text-xs flex items-center justify-between"
-                            style={{ background: "#F59E0B11", border: "1px solid #F59E0B33" }}>
-                            <span style={{ color: "#F59E0B" }}>⏳ En attente de preuve de paiement</span>
-                            <a
-                              href={`/confirmer-paiement?order=${order.id}`}
-                              target="_blank" rel="noopener noreferrer"
-                              className="text-[10px] font-bold underline" style={{ color: "#F59E0B" }}>
-                              Lien client →
-                            </a>
-                          </div>
-                        )}
+                        {(() => {
+                          const proofUrl = order.proof_url || (typeof order.details?.payment_proof_url === "string" ? order.details.payment_proof_url : "");
+                          if (proofUrl) {
+                            return (
+                              <div className="mt-2 rounded-xl overflow-hidden" style={{ border: "1px solid #10B98144" }}>
+                                <div className="flex items-center justify-between gap-2 px-3 py-2" style={{ background: "#10B98114" }}>
+                                  <p className="text-xs font-black" style={{ color: "#10B981" }}>📎 Preuve de paiement</p>
+                                  <a
+                                    href={proofUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center rounded-full px-3 py-1 text-xs font-black text-black"
+                                    style={{ background: "var(--gold)" }}
+                                  >
+                                    Voir la capture
+                                  </a>
+                                </div>
+                                <a href={proofUrl} target="_blank" rel="noopener noreferrer" className="block">
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img
+                                    src={proofUrl}
+                                    alt="Preuve paiement"
+                                    className="w-full max-h-40 object-contain"
+                                    style={{ background: "var(--bg-elevated)" }}
+                                  />
+                                </a>
+                              </div>
+                            );
+                          }
+                          if (order.status === "pending") {
+                            return (
+                              <div className="mt-2 px-3 py-2 rounded-xl text-xs flex items-center justify-between"
+                                style={{ background: "#F59E0B11", border: "1px solid #F59E0B33" }}>
+                                <span style={{ color: "#F59E0B" }}>⏳ En attente de preuve de paiement</span>
+                                <a
+                                  href={`/confirmer-paiement?order=${order.id}`}
+                                  target="_blank" rel="noopener noreferrer"
+                                  className="text-[10px] font-bold underline" style={{ color: "#F59E0B" }}>
+                                  Lien client →
+                                </a>
+                              </div>
+                            );
+                          }
+                          return null;
+                        })()}
                       </div>
                     )}
                   </div>

@@ -4,7 +4,8 @@ import { useSearchParams, useRouter } from "next/navigation";
 import { useState, Suspense, useRef, useEffect } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { CONTACT, IMAGES, ORANGE_MONEY_COMMERCE, MTN_MONEY, collectionFee, collectionFeeLabel, isAltPay } from "@/lib/services";
+import { CONTACT, IMAGES, ORANGE_MONEY_COMMERCE, MTN_MONEY, collectionFee, collectionFeeLabel, isAltPay, manualProofRequired } from "@/lib/services";
+import PaymentProofField, { PROOF_REQUIRED_MESSAGE, proofHelpWhatsApp, uploadPaymentProof } from "@/components/PaymentProofField";
 import GoogleReviewsOptIn from "@/components/GoogleReviewsOptIn";
 import GoogleReviewPrompt from "@/components/GoogleReviewPrompt";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -125,6 +126,10 @@ function CheckoutInner() {
   const [localPhone, setLocalPhone] = useState("");
   const [phoneError, setPhoneError] = useState("");
   const [orderId]                   = useState(() => makeId("CE"));
+  const [procedureOpen, setProcedureOpen] = useState(false);
+  const [proofFile, setProofFile]   = useState<File | null>(null);
+  const [proofError, setProofError] = useState("");
+  const [proofBusy, setProofBusy]   = useState(false);
   const opConfig = OPERATORS.find(o => o.id === selectedOp);
   const notifiedRef = useRef(false);
 
@@ -162,6 +167,26 @@ function CheckoutInner() {
         sourceUrl: window.location.href,
       }),
     }).catch(() => {});
+  }
+
+  async function submitManualPayment() {
+    if (!opConfig || !manualProofRequired(opConfig.id)) {
+      window.open(`https://wa.me/${CONTACT.whatsapp}?text=${buildWAMsg()}`, "_blank", "noopener,noreferrer");
+      return;
+    }
+    if (!proofFile) {
+      setProofError(PROOF_REQUIRED_MESSAGE);
+      return;
+    }
+    setProofBusy(true);
+    setProofError("");
+    try {
+      await uploadPaymentProof(orderId, proofFile);
+      window.open(`https://wa.me/${CONTACT.whatsapp}?text=${buildWAMsg()}`, "_blank", "noopener,noreferrer");
+    } catch (error) {
+      setProofError(error instanceof Error ? error.message : PROOF_REQUIRED_MESSAGE);
+    }
+    setProofBusy(false);
   }
 
   return (
@@ -258,6 +283,9 @@ function CheckoutInner() {
                   const fee = collectionFee(amount, op.id);
                   setSelectedOp(op.id);
                   setStep("ussd");
+                  setProcedureOpen(true);
+                  setProofFile(null);
+                  setProofError("");
                   if (!notifiedRef.current) {
                     notifiedRef.current = true;
                     sendNotification(op.label, amount, fee, clientPhone);
@@ -330,8 +358,15 @@ function CheckoutInner() {
       )}
 
       {/* ── Étape 2 : instructions USSD ── */}
-      {step === "ussd" && opConfig && (
-        <div>
+      {step === "ussd" && !procedureOpen && (
+        <button type="button" onClick={() => setProcedureOpen(true)} className="mb-4 w-full min-h-11 rounded-full text-sm font-black text-black" style={{ background: "var(--gold)" }}>
+          Voir la procédure de paiement
+        </button>
+      )}
+      {step === "ussd" && opConfig && procedureOpen && (
+        <div className="fixed inset-0 z-[80] flex items-end justify-center p-4 sm:items-center" style={{ background: "rgba(0,0,0,0.78)" }} onClick={() => setProcedureOpen(false)}>
+        <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-3xl p-6" style={{ background: "var(--bg-elevated)" }} onClick={(event) => event.stopPropagation()}>
+          <button type="button" onClick={() => setProcedureOpen(false)} className="mb-3 ml-auto flex h-8 w-8 items-center justify-center rounded-full text-sm font-black" style={{ background: "#161616", color: "var(--text-muted)" }} aria-label="Fermer">✕</button>
           <div className="flex items-center gap-3 mb-5">
             <div className="relative w-10 h-10 rounded-xl overflow-hidden shrink-0 flex items-center justify-center font-black text-white" style={{ background: opConfig.image ? undefined : opConfig.color }}>
               {opConfig.image ? <Image src={opConfig.image} alt={opConfig.label} fill style={{ objectFit: "cover" }} unoptimized /> : "💨"}
@@ -351,15 +386,11 @@ function CheckoutInner() {
           ) : isAltPay(opConfig.id) ? (
             <>
               <PayInstruction kind={opConfig.id} fcfa={amount} direction="in" onLine={setPayLine} />
-              <a
-                href={`https://wa.me/${CONTACT.whatsapp}?text=${buildWAMsg()}`}
-                target="_blank" rel="noopener noreferrer"
-                className="flex items-center justify-center gap-2 w-full py-4 rounded-full font-black text-white text-base my-3"
-                style={{ background: "#25D366" }}
-              >
+              <PaymentProofField fileName={proofFile?.name ?? ""} error={proofError} onFile={(file) => { setProofFile(file); setProofError(""); }} />
+              <button type="button" onClick={submitManualPayment} disabled={proofBusy} className="flex items-center justify-center gap-2 w-full py-4 rounded-full font-black text-white text-base my-3 disabled:opacity-50" style={{ background: "#25D366" }}>
                 <Image src={IMAGES.whatsapp} alt="" width={22} height={22} unoptimized />
                 {t("co.paid_contact")}
-              </a>
+              </button>
             </>
           ) : (
           <>
@@ -411,15 +442,11 @@ function CheckoutInner() {
           </div>
 
           {/* Bouton WA */}
-          <a
-            href={`https://wa.me/${CONTACT.whatsapp}?text=${buildWAMsg()}`}
-            target="_blank" rel="noopener noreferrer"
-            className="flex items-center justify-center gap-2 w-full py-4 rounded-full font-black text-white text-base mb-3"
-            style={{ background: "#25D366" }}
-          >
+          <PaymentProofField fileName={proofFile?.name ?? ""} error={proofError} onFile={(file) => { setProofFile(file); setProofError(""); }} />
+          <button type="button" onClick={submitManualPayment} disabled={proofBusy} className="flex items-center justify-center gap-2 w-full py-4 rounded-full font-black text-white text-base mb-3 disabled:opacity-50" style={{ background: "#25D366" }}>
             <Image src={IMAGES.whatsapp} alt="" width={22} height={22} unoptimized />
             {t("co.paid_contact")}
-          </a>
+          </button>
           </>
           )}
           <div className="flex gap-2">
@@ -431,13 +458,17 @@ function CheckoutInner() {
               {t("co.change_op")}
             </button>
             <button
-              onClick={() => router.back()}
+              onClick={() => {
+                if (opConfig && manualProofRequired(opConfig.id)) window.open(proofHelpWhatsApp(orderId), "_blank", "noopener,noreferrer");
+                else router.back();
+              }}
               className="flex-1 py-3 rounded-full text-sm font-bold transition-opacity hover:opacity-70"
               style={{ color: "#EF4444", background: "#EF444415" }}
             >
               {t("co.cancel")}
             </button>
           </div>
+        </div>
         </div>
       )}
 

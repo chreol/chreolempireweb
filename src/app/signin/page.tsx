@@ -11,7 +11,6 @@ import { IMAGES } from "@/lib/services";
 import BrandLogo from "@/components/BrandLogo";
 
 const enter = { type: "spring" as const, duration: 0.45, bounce: 0 };
-const iconSwap = { type: "spring" as const, duration: 0.3, bounce: 0 };
 
 function GoogleMark() {
   return (
@@ -148,38 +147,16 @@ export default function SignInPage() {
                 required
                 autoComplete="current-password"
                 placeholder="••••••••"
-                className="w-full rounded-xl border border-gray-700 bg-[#222222] py-3 pl-11 pr-11 text-sm text-white outline-none transition-[border-color] duration-150 placeholder:text-white/35 focus:border-[var(--gold)]"
+                className="w-full rounded-xl border border-gray-700 bg-[#222222] py-3 pl-11 pr-11 text-sm text-white outline-none transition-[border-color] duration-150 placeholder:text-white/35 focus:border-[var(--gold)] [&::-ms-clear]:hidden [&::-ms-reveal]:hidden"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((value) => !value)}
                 aria-label={showPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-white/50 transition-colors duration-150 hover:text-white"
+                aria-pressed={showPassword}
+                className="absolute right-3 top-1/2 z-10 inline-flex -translate-y-1/2 items-center justify-center p-1 text-white/70 transition-colors duration-150 hover:text-white"
               >
-                <span className="relative block size-4">
-                  <motion.span
-                    className="absolute inset-0"
-                    animate={{
-                      opacity: showPassword ? 0 : 1,
-                      scale: showPassword ? 0.25 : 1,
-                      filter: showPassword ? "blur(4px)" : "blur(0px)",
-                    }}
-                    transition={iconSwap}
-                  >
-                    <Eye className="size-4" />
-                  </motion.span>
-                  <motion.span
-                    className="absolute inset-0"
-                    animate={{
-                      opacity: showPassword ? 1 : 0,
-                      scale: showPassword ? 1 : 0.25,
-                      filter: showPassword ? "blur(0px)" : "blur(4px)",
-                    }}
-                    transition={iconSwap}
-                  >
-                    <EyeOff className="size-4" />
-                  </motion.span>
-                </span>
+                {showPassword ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
               </button>
             </div>
 
