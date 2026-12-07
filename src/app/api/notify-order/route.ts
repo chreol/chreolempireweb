@@ -1129,6 +1129,7 @@ async function saveOrderToSupabase(p: NotifyPayload): Promise<boolean> {
       summary,
       total:          p.total,
       payment_method: paymentMethodCode(p.collectionOperator || p.paymentMethod) || p.paymentMethod,
+      proof_url:      p.paymentProofUrl || null,
       item_count:     p.items.length,
       client_name:    p.clientName,
       client_email:   p.clientEmail,

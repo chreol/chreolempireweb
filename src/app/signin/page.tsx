@@ -154,9 +154,9 @@ export default function SignInPage() {
                 onClick={() => setShowPassword((value) => !value)}
                 aria-label={showPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"}
                 aria-pressed={showPassword}
-                className="absolute right-3 top-1/2 z-10 inline-flex -translate-y-1/2 items-center justify-center p-1 text-white/70 transition-colors duration-150 hover:text-white"
+                className="absolute right-3 top-1/2 z-10 inline-flex -translate-y-1/2 cursor-pointer items-center justify-center p-1 text-gray-600 transition-colors duration-150 hover:text-black"
               >
-                {showPassword ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
+                {showPassword ? <EyeOff className="size-4 cursor-pointer text-gray-600" aria-hidden="true" /> : <Eye className="size-4 cursor-pointer text-gray-600" aria-hidden="true" />}
               </button>
             </div>
 

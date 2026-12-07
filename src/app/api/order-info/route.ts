@@ -11,7 +11,7 @@ export async function GET(req: NextRequest): Promise<Response> {
   if (!id) return Response.json({ error: "id requis" }, { status: 400 });
 
   const res = await fetch(
-    `${sbUrl}/rest/v1/orders?id=eq.${encodeURIComponent(id)}&select=id,summary,total,status,payment_method,details,created_at`,
+    `${sbUrl}/rest/v1/orders?id=eq.${encodeURIComponent(id)}&select=id,summary,total,status,payment_method,proof_url,details,created_at`,
     { headers: { apikey: key, Authorization: `Bearer ${key}` } },
   );
 

@@ -18,6 +18,7 @@ export interface AdminOrderView {
   created_at: string;
   cost?: number | null;
   profit?: number | null;
+  payout?: number | null;
   proof_url?: string | null;
   details?: unknown;
 }
@@ -90,7 +91,10 @@ export default function OrderDetailsModal({
         return;
       }
       const patch = patchForWorkflow(next);
-      onUpdated({ ...order, status: patch.status, payment_status: patch.payment_status ?? order.payment_status });
+      const nextDetails = next === "CANCELLED" && cancelReason.trim()
+        ? { ...details, cancelReason: cancelReason.trim() }
+        : order.details;
+      onUpdated({ ...order, status: patch.status, payment_status: patch.payment_status ?? order.payment_status, details: nextDetails });
       notify("Statut mis à jour.", true);
     } catch {
       setError("Statut non mis à jour.");
@@ -120,7 +124,7 @@ export default function OrderDetailsModal({
         notify(typeof data?.error === "string" ? data.error : "Coût non enregistré.", false);
         return;
       }
-      const profit = Number(order.total || 0) - value;
+      const profit = Math.round((Number(order.total || 0) - value) * 100) / 100;
       const nextDetails = { ...details, cost: value, profit };
       onUpdated({ ...order, cost: value, profit, details: nextDetails });
       notify("Coût réel enregistré. Le bénéfice a été recalculé.", true);
@@ -194,6 +198,7 @@ export default function OrderDetailsModal({
       : "Dont frais de retrait (1,5 %)";
   const shownCost = Number(order.cost ?? details.cost ?? 0);
   const shownProfit = Number(order.profit ?? details.profit ?? (Number(order.total || 0) - shownCost));
+  const shownPayout = Number(order.payout ?? details.payout ?? 0);
   const proof = order.proof_url || (typeof details.payment_proof_url === "string" ? details.payment_proof_url : "");
   const dateLabel = order.created_at
     ? new Date(order.created_at).toLocaleString("fr-FR", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })
@@ -251,6 +256,7 @@ export default function OrderDetailsModal({
         <p className="mt-1 text-sm text-white/80" style={{ fontVariantNumeric: "tabular-nums" }}>{feeTitle} : {Number.isFinite(fee) ? fee.toLocaleString("fr-FR") : "0"} FCFA</p>
         <p className="mt-1 text-sm text-white/80" style={{ fontVariantNumeric: "tabular-nums" }}>Coût réel : {Number.isFinite(shownCost) ? shownCost.toLocaleString("fr-FR") : "0"} FCFA</p>
         <p className="mt-1 text-sm font-bold" style={{ color: "var(--gold)", fontVariantNumeric: "tabular-nums" }}>Bénéfice : {Number.isFinite(shownProfit) ? shownProfit.toLocaleString("fr-FR") : "0"} FCFA</p>
+        <p className="mt-1 text-sm text-white/80" style={{ fontVariantNumeric: "tabular-nums" }}>Versement client (payout) : {Number.isFinite(shownPayout) ? shownPayout.toLocaleString("fr-FR") : "0"} FCFA</p>
         {proof ? (
           <a href={proof} target="_blank" rel="noopener noreferrer" className="mt-3 inline-flex min-h-11 items-center rounded-full px-4 text-sm font-black text-black" style={{ background: "var(--gold)" }}>
             Voir la capture

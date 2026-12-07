@@ -92,16 +92,17 @@ export default function SignUpPage() {
                 required
                 minLength={8}
                 autoComplete="new-password"
-                className="w-full px-4 py-3 pl-11 pr-11 rounded-xl text-sm text-white outline-none"
+                className="w-full px-4 py-3 pl-11 pr-11 rounded-xl text-sm text-white outline-none [&::-ms-clear]:hidden [&::-ms-reveal]:hidden"
                 style={{ background: "var(--bg-elevated)", border: "1px solid var(--border)" }}
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((value) => !value)}
                 aria-label={showPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-white/50 transition-colors duration-150 hover:text-white"
+                aria-pressed={showPassword}
+                className="absolute right-3 top-1/2 z-10 inline-flex -translate-y-1/2 cursor-pointer items-center justify-center p-1 text-gray-600 transition-colors duration-150 hover:text-black"
               >
-                {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                {showPassword ? <EyeOff className="size-4 cursor-pointer text-gray-600" aria-hidden="true" /> : <Eye className="size-4 cursor-pointer text-gray-600" aria-hidden="true" />}
               </button>
             </div>
             {error && <p className="text-xs mb-3" style={{ color: "#EF4444" }}>{error}</p>}

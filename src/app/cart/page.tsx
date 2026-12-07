@@ -305,6 +305,7 @@ export default function CartPage() {
       total: payTotal,
       item_count: items.length,
       payment_method: paymentMethodCode(opLabel),
+      proof_url: proofUrl || null,
       status: "pending",
       payment_status: "whatsapp",
       client_name: name || "Client web",

@@ -164,9 +164,9 @@ export async function POST(req: NextRequest): Promise<Response> {
   const order  = Array.isArray(orders) ? orders[0] : null;
   const mergedDetails = { ...asDetails(order?.details), payment_proof_url: proofUrl };
 
-  // ── PATCH commande avec details.payment_proof_url (et proof_url si colonne présente) ─
+  // ── PATCH commande avec proof_url + details.payment_proof_url ───────────────
   try {
-    let patchRes = await fetch(
+    const patchRes = await fetch(
       `${sbUrl}/rest/v1/orders?id=eq.${encodeURIComponent(orderId)}`,
       {
         method: "PATCH",
@@ -175,20 +175,7 @@ export async function POST(req: NextRequest): Promise<Response> {
       },
     );
     if (!patchRes.ok) {
-      const errBody = await patchRes.text().catch(() => "");
-      if (/proof_url|PGRST204|schema cache/i.test(errBody)) {
-        patchRes = await fetch(
-          `${sbUrl}/rest/v1/orders?id=eq.${encodeURIComponent(orderId)}`,
-          {
-            method: "PATCH",
-            headers: { ...sbHeaders(true), "Content-Type": "application/json", Prefer: "return=minimal" },
-            body: JSON.stringify({ details: mergedDetails }),
-          },
-        );
-      }
-      if (!patchRes.ok) {
-        console.error("[upload-proof] PATCH order error:", patchRes.status, await patchRes.text().catch(() => ""));
-      }
+      console.error("[upload-proof] PATCH order error:", patchRes.status, await patchRes.text().catch(() => ""));
     }
   } catch (err) {
     console.error("[upload-proof] PATCH order exception:", err);

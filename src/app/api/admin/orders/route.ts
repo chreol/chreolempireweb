@@ -67,13 +67,14 @@ export async function PATCH(req: NextRequest): Promise<Response> {
   if (!url) return Response.json({ error: "Supabase non configuré" }, { status: 503 });
 
   const body = await req.json();
-  const { id, ids, status, workflow, internalNote, cost } = body as {
+  const { id, ids, status, workflow, internalNote, cost, cancelReason } = body as {
     id?: string;
     ids?: string[];
     status?: string;
     workflow?: string;
     internalNote?: string;
     cost?: number | string;
+    cancelReason?: string;
   };
   const targets = (Array.isArray(ids) ? ids : [])
     .concat(id ? [id] : [])
@@ -137,6 +138,31 @@ export async function PATCH(req: NextRequest): Promise<Response> {
     patch.details = { ...details, internalNote: internalNote.slice(0, 2000) };
   }
 
+  if (typeof cancelReason === "string" && cancelReason.trim()) {
+    if (targets.length !== 1) return Response.json({ error: "Le motif se modifie commande par commande." }, { status: 400 });
+    const reason = cancelReason.trim().slice(0, 300);
+    patch.cancel_reason = reason;
+    if (!patch.details) {
+      const current = await fetch(
+        `${url}/rest/v1/orders?id=eq.${encodeURIComponent(targets[0])}&select=details&limit=1`,
+        { headers: sbHeaders(), cache: "no-store" },
+      );
+      if (current.ok) {
+        const rows = await current.json();
+        let details: Record<string, unknown> = {};
+        const raw = Array.isArray(rows) ? rows[0]?.details : undefined;
+        if (typeof raw === "string") {
+          try { details = JSON.parse(raw) as Record<string, unknown>; } catch { details = {}; }
+        } else if (raw && typeof raw === "object") {
+          details = raw as Record<string, unknown>;
+        }
+        patch.details = { ...details, cancelReason: reason };
+      }
+    } else {
+      patch.details = { ...(patch.details as Record<string, unknown>), cancelReason: reason };
+    }
+  }
+
   if (Object.keys(patch).length === 0) {
     return Response.json({ error: "Aucune modification" }, { status: 400 });
   }
@@ -144,23 +170,15 @@ export async function PATCH(req: NextRequest): Promise<Response> {
   const filter = targets.length === 1
     ? `id=eq.${encodeURIComponent(targets[0])}`
     : `id=in.(${targets.map(value => encodeURIComponent(value)).join(",")})`;
-  let res = await fetch(`${url}/rest/v1/orders?${filter}`, {
+  const res = await fetch(`${url}/rest/v1/orders?${filter}`, {
     method: "PATCH",
     headers: { ...sbHeaders(), Prefer: "return=minimal" },
     body: JSON.stringify(patch),
   });
-  if (!res.ok && (patch.cost !== undefined || patch.profit !== undefined)) {
-    const detail = await res.text();
-    if (/cost|profit|PGRST204|schema cache/i.test(detail)) {
-      const { cost: _cost, profit: _profit, ...withoutColumns } = patch;
-      res = await fetch(`${url}/rest/v1/orders?${filter}`, {
-        method: "PATCH",
-        headers: { ...sbHeaders(), Prefer: "return=minimal" },
-        body: JSON.stringify(withoutColumns),
-      });
-    }
-  }
 
-  if (!res.ok) return Response.json({ error: "Mise à jour impossible" }, { status: 502 });
+  if (!res.ok) {
+    console.error("[admin/orders PATCH] Supabase error:", res.status, await res.text().catch(() => ""));
+    return Response.json({ error: "Mise à jour impossible" }, { status: 502 });
+  }
   return Response.json({ ok: true, updated: targets.length, profit: patch.profit ?? null });
 }

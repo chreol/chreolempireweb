@@ -143,6 +143,7 @@ interface Order {
   proof_url?: string | null;
   cost?: number | null;
   profit?: number | null;
+  payout?: number | null;
   details?: {
     sourceUrl?: string;
     service?: string;
@@ -154,6 +155,8 @@ interface Order {
     serviceTotal?: number;
     cost?: number;
     profit?: number;
+    payout?: number;
+    internalNote?: string;
     payment_label?: string;
     payment_details?: Record<string, string>;
     payment_proof_url?: string | null;
@@ -745,6 +748,29 @@ function AdminDashboard() {
                             ))}
                           </div>
                         )}
+
+                        {/* Coût, Bénéfice, Payout */}
+                        {(() => {
+                          const shownCost = Number(order.cost ?? order.details?.cost ?? 0);
+                          const shownProfit = Number(order.profit ?? order.details?.profit ?? (Number(order.total || 0) - shownCost));
+                          const shownPayout = Number(order.payout ?? order.details?.payout ?? 0);
+                          return (
+                            <div className="grid grid-cols-3 gap-2 pt-2 text-xs tabular-nums">
+                              <div className="rounded-xl px-3 py-2" style={{ background: "#111111", border: "1px solid var(--border)" }}>
+                                <p style={{ color: "var(--text-muted)" }}>Coût réel</p>
+                                <p className="font-bold text-white mt-0.5">{shownCost.toLocaleString("fr-FR")} F</p>
+                              </div>
+                              <div className="rounded-xl px-3 py-2" style={{ background: "#111111", border: "1px solid var(--border)" }}>
+                                <p style={{ color: "var(--text-muted)" }}>Bénéfice</p>
+                                <p className="font-bold mt-0.5" style={{ color: "var(--gold)" }}>{shownProfit.toLocaleString("fr-FR")} F</p>
+                              </div>
+                              <div className="rounded-xl px-3 py-2" style={{ background: "#111111", border: "1px solid var(--border)" }}>
+                                <p style={{ color: "var(--text-muted)" }}>Payout</p>
+                                <p className="font-bold text-white mt-0.5">{shownPayout.toLocaleString("fr-FR")} F</p>
+                              </div>
+                            </div>
+                          );
+                        })()}
 
                         {/* Source */}
                         {order.details?.sourceUrl && (
