@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { getAdminSecret, verifyAdminToken } from "@/lib/adminAuth";
-import { buildInvoicePdf, resolveTransactionDetails, type InvoiceLine } from "@/lib/invoicePdf";
+import { buildInvoicePdf, resolvePaymentMethodName, resolveTransactionDetails, type InvoiceLine } from "@/lib/invoicePdf";
 
 export const runtime = "nodejs";
 
@@ -59,6 +59,7 @@ export async function POST(req: NextRequest): Promise<Response> {
     if (!email.includes("@")) return Response.json({ error: "Cette commande n'a pas d'email client." }, { status: 400 });
 
     const details = asRecord(order.details);
+    const paymentDetails = asRecord(details.payment_details);
     const total = Number(order.total ?? 0);
     const commission = Number(details.commission ?? 0);
     const operatorFee = Number(details.operatorFee ?? 0);
@@ -69,7 +70,9 @@ export async function POST(req: NextRequest): Promise<Response> {
       clientName: String(order.client_name ?? ""),
       clientEmail: email,
       clientPhone,
-      paymentMethod: String(details.payment_label || order.payment_method || ""),
+      paymentMethod: resolvePaymentMethodName(details, String(order.payment_method ?? "")),
+      paymentDetails,
+      orderDetails: details,
       transactionDetails: resolveTransactionDetails(details, clientPhone),
       status: String(order.status ?? ""),
       paymentStatus: typeof order.payment_status === "string" ? order.payment_status : null,

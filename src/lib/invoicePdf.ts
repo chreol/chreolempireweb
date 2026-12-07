@@ -19,7 +19,9 @@ export interface InvoiceData {
   clientEmail: string;
   clientPhone: string;
   paymentMethod?: string;
-  transactionDetails?: string;
+  transactionDetails?: string | Record<string, unknown>;
+  paymentDetails?: Record<string, unknown>;
+  orderDetails?: Record<string, unknown>;
   status?: string;
   paymentStatus?: string | null;
   lines: InvoiceLine[];
@@ -142,6 +144,290 @@ function wrapText(text: string, font: PDFFont, size: number, maxWidth: number, m
   return lines.length > 0 ? lines : [clipToWidth(clean, font, size, maxWidth)];
 }
 
+function wrapLinePreserve(text: string, font: PDFFont, size: number, maxWidth: number, maxLines = 4): string[] {
+  const clean = toWinAnsi(text);
+  if (!clean) return ["—"];
+  if (font.widthOfTextAtSize(clean, size) <= maxWidth) return [clean];
+
+  const words = clean.split(" ");
+  const lines: string[] = [];
+  let current = "";
+
+  const pushChunkedWord = (word: string) => {
+    let remaining = word;
+    while (remaining && lines.length < maxLines) {
+      let cut = remaining.length;
+      while (cut > 1 && font.widthOfTextAtSize(remaining.slice(0, cut), size) > maxWidth) {
+        cut -= 1;
+      }
+      const chunk = remaining.slice(0, cut);
+      remaining = remaining.slice(cut);
+      if (remaining) {
+        lines.push(chunk);
+      } else {
+        current = chunk;
+      }
+    }
+  };
+
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i];
+    const candidate = current ? `${current} ${word}` : word;
+    if (font.widthOfTextAtSize(candidate, size) <= maxWidth) {
+      current = candidate;
+    } else {
+      if (current) {
+        lines.push(current);
+        current = "";
+      }
+      if (lines.length >= maxLines - 1) {
+        const rest = [word, ...words.slice(i + 1)].filter(Boolean).join(" ");
+        lines.push(clipToWidth(rest, font, size, maxWidth));
+        return lines.slice(0, maxLines);
+      }
+      if (font.widthOfTextAtSize(word, size) <= maxWidth) {
+        current = word;
+      } else {
+        pushChunkedWord(word);
+      }
+    }
+  }
+  if (current && lines.length < maxLines) lines.push(current);
+  return lines.length > 0 ? lines : [clipToWidth(clean, font, size, maxWidth)];
+}
+
+const PAYMENT_CODE_LABELS: Record<string, string> = {
+  mtn: "MTN MoMo",
+  momo: "MTN MoMo",
+  orange: "Orange Money",
+  om: "Orange Money",
+  gimac: "GIMAC",
+  crypto: "Crypto",
+  usdt: "Crypto",
+  paypal: "PayPal",
+  uba: "UBA",
+};
+
+const GENERIC_PAYMENT_LABELS = new Set([
+  "",
+  "paiement manuel",
+  "manuel",
+  "manual",
+  "autre",
+  "other",
+  "default",
+]);
+
+export function resolvePaymentMethodName(
+  details?: Record<string, unknown> | null,
+  rawMethod?: string | null,
+): string {
+  const candidates = [
+    typeof details?.payment_label === "string" ? details.payment_label : "",
+    typeof rawMethod === "string" ? rawMethod : "",
+    typeof details?.payment_code === "string" ? details.payment_code : "",
+    typeof details?.collectionOperator === "string" ? details.collectionOperator : "",
+  ];
+
+  for (const candidate of candidates) {
+    const clean = toWinAnsi(candidate);
+    const lower = clean.toLowerCase();
+    if (!clean || GENERIC_PAYMENT_LABELS.has(lower)) continue;
+    if (PAYMENT_CODE_LABELS[lower]) return PAYMENT_CODE_LABELS[lower];
+    return clean;
+  }
+
+  return toWinAnsi(rawMethod ?? "") || "—";
+}
+
+const DETAIL_KEY_LABELS: Record<string, string> = {
+  deposit_number: "Destinataire",
+  account_name: "Titulaire",
+  merchant_code: "Code marchand",
+  merchant_name: "Marchand",
+  ussd: "USSD",
+  crypto_address: "Wallet Address",
+  cryptowallet: "Wallet Address",
+  wallet: "Wallet Address",
+  walletaddress: "Wallet Address",
+  wallet_address: "Wallet Address",
+  crypto_network: "Réseau",
+  cryptonetwork: "Réseau",
+  paypal_email: "PayPal",
+  paypalemail: "PayPal",
+  payouttarget: "Destinataire",
+  payout_target: "Destinataire",
+  card: "Card",
+  cardnumber: "Carte",
+  card_number: "Carte",
+  maskedcard: "Carte",
+  clientid: "Client ID",
+  client_id: "Client ID",
+  holdername: "Nom",
+  holder_name: "Nom",
+};
+
+const SKIPPED_ORDER_KEYS = new Set([
+  "service",
+  "flow",
+  "sourceurl",
+  "items",
+  "commission",
+  "commissionlabel",
+  "servicetotal",
+  "operatorfee",
+  "operatorfeelabel",
+  "depositamount",
+  "collectionoperator",
+  "userid",
+  "payment_code",
+  "payment_label",
+  "payment_details",
+  "payment_proof_url",
+  "proof_url",
+]);
+
+function normalizeDetailKey(rawKey: string): string {
+  const trimmed = toWinAnsi(rawKey).replace(/:$/, "").trim();
+  if (!trimmed) return "Détail";
+  const mapped = DETAIL_KEY_LABELS[trimmed.toLowerCase()];
+  return mapped || trimmed;
+}
+
+function asObject(value: unknown): Record<string, unknown> | null {
+  if (!value) return null;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed.startsWith("{")) return null;
+    try {
+      const parsed = JSON.parse(trimmed);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : null;
+    } catch {
+      return null;
+    }
+  }
+  return typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+export function extractOrderDetailEntries(data: InvoiceData): Array<{ key: string; value: string }> {
+  const entries: Array<{ key: string; value: string }> = [];
+  const seen = new Set<string>();
+  const cleanClientPhone = toWinAnsi(data.clientPhone || "").replace(/\s+/g, "");
+
+  const addEntry = (rawKey: string, rawValue: unknown) => {
+    if (rawValue === null || rawValue === undefined) return;
+    if (typeof rawValue === "object") return;
+    const key = normalizeDetailKey(rawKey);
+    const value = toWinAnsi(String(rawValue));
+    if (!value || value === "—") return;
+    const dedupeToken = `${key.toLowerCase()}::${value.toLowerCase()}`;
+    if (seen.has(dedupeToken)) return;
+    seen.add(dedupeToken);
+    entries.push({ key, value });
+  };
+
+  const addParsedSegments = (rawText: string) => {
+    const segments = rawText
+      .split(/\r?\n|\|/)
+      .map((part) => part.trim())
+      .filter(Boolean);
+    for (const seg of segments) {
+      const colonIdx = seg.indexOf(":");
+      if (colonIdx > 0) {
+        const k = seg.slice(0, colonIdx).trim();
+        const v = seg.slice(colonIdx + 1).trim();
+        addEntry(k, v);
+      } else {
+        const compact = toWinAnsi(seg).replace(/\s+/g, "");
+        if (cleanClientPhone && compact.includes(cleanClientPhone.replace(/^\+?237/, ""))) continue;
+        addEntry("Détail", seg);
+      }
+    }
+  };
+
+  const orderDetails = asObject(data.orderDetails);
+
+  // 1. Détails spécifiques des articles (ex: UBA Carte / Client ID / Nom)
+  if (orderDetails && Array.isArray(orderDetails.items)) {
+    for (const rawItem of orderDetails.items) {
+      const item = asObject(rawItem);
+      if (item && typeof item.details === "string" && item.details.trim()) {
+        addParsedSegments(item.details);
+      }
+    }
+  }
+
+  // 2. Objet paymentDetails explicite ou orderDetails.payment_details / transactionDetails objet
+  const paymentSources = [
+    asObject(data.paymentDetails),
+    orderDetails ? asObject(orderDetails.payment_details) : null,
+    asObject(data.transactionDetails),
+  ];
+
+  for (const source of paymentSources) {
+    if (!source) continue;
+    for (const [rawKey, rawVal] of Object.entries(source)) {
+      if (rawKey.toLowerCase() === "instructions" && entries.length > 0) {
+        const msg = String(rawVal ?? "").toLowerCase();
+        if (msg.includes("selon les instructions")) continue;
+      }
+      addEntry(rawKey, rawVal);
+    }
+  }
+
+  // 3. Champs complémentaires de order.details (Crypto, GIMAC/payoutTarget, PayPal, champs libres)
+  if (orderDetails) {
+    if (typeof orderDetails.cryptoWallet === "string" && orderDetails.cryptoWallet.trim()) {
+      addEntry("Wallet Address", orderDetails.cryptoWallet);
+      if (typeof orderDetails.cryptoNetwork === "string" && orderDetails.cryptoNetwork.trim()) {
+        addEntry("Réseau", orderDetails.cryptoNetwork);
+      }
+    }
+    if (typeof orderDetails.payoutTarget === "string" && orderDetails.payoutTarget.trim()) {
+      addEntry("Destinataire", orderDetails.payoutTarget);
+    }
+    const payLabel = resolvePaymentMethodName(orderDetails, data.paymentMethod).toLowerCase();
+    if (payLabel.includes("paypal") && typeof orderDetails.paypalEmail === "string" && orderDetails.paypalEmail.trim()) {
+      addEntry("PayPal", orderDetails.paypalEmail);
+    }
+    for (const [rawKey, rawVal] of Object.entries(orderDetails)) {
+      if (SKIPPED_ORDER_KEYS.has(rawKey.toLowerCase())) continue;
+      if (rawKey === "cryptoWallet" || rawKey === "cryptoNetwork" || rawKey === "payoutTarget" || rawKey === "paypalEmail") {
+        continue;
+      }
+      addEntry(rawKey, rawVal);
+    }
+  }
+
+  // 4. Fallback chaîne transactionDetails si fournie
+  if (typeof data.transactionDetails === "string" && data.transactionDetails.trim() && data.transactionDetails.trim() !== "—") {
+    if (!asObject(data.transactionDetails)) {
+      if (entries.length === 0) {
+        addParsedSegments(data.transactionDetails);
+      } else {
+        const segments = data.transactionDetails.split(/\r?\n|\|/).map((p) => p.trim()).filter(Boolean);
+        for (const seg of segments) {
+          const colonIdx = seg.indexOf(":");
+          if (colonIdx > 0) {
+            addEntry(seg.slice(0, colonIdx).trim(), seg.slice(colonIdx + 1).trim());
+          }
+        }
+      }
+    }
+  }
+
+  if (entries.length === 0) {
+    const phone = toWinAnsi(data.clientPhone ?? "");
+    return phone ? [{ key: "Téléphone", value: phone }] : [{ key: "Détails", value: "—" }];
+  }
+
+  return entries;
+}
+
 function drawRightText(page: PDFPage, text: string, rightX: number, y: number, size: number, font: PDFFont, color: ReturnType<typeof rgb>) {
   const safe = toWinAnsi(text);
   const w = font.widthOfTextAtSize(safe, size);
@@ -245,11 +531,26 @@ export async function buildInvoicePdf(data: InvoiceData): Promise<Uint8Array> {
   cursorY -= clientBoxHeight + 16;
 
   // Bloc Informations de Commande (juste en dessous du bloc client)
+  const labelX = 48;
+  const detailMaxWidth = rightEdge - 12 - labelX;
+  const paymentMethodDisplay = resolvePaymentMethodName(asObject(data.orderDetails), data.paymentMethod);
+  const detailEntries = extractOrderDetailEntries(data);
+  const detailFontSize = detailEntries.length > 5 ? 8 : 9;
+  const detailLineStep = detailEntries.length > 5 ? 10.5 : 12.5;
+  const wrappedDetailLines = detailEntries.flatMap((entry) =>
+    wrapLinePreserve(`${entry.key} : ${entry.value}`, font, detailFontSize, detailMaxWidth, 4),
+  );
+  const infoBoxHeight = 48 + wrappedDetailLines.length * detailLineStep;
+
+  if (cursorY - (infoBoxHeight + 24) < 100) {
+    drawFooter(page, width, font, bold);
+    page = doc.addPage([595.28, 841.89]);
+    cursorY = height - 48;
+  }
+
   page.drawText("INFORMATIONS DE COMMANDE", { x: 36, y: cursorY, size: 8.5, font: bold, color: GOLD });
   cursorY -= 8;
 
-  const txDetailsLines = wrapText(data.transactionDetails || "—", font, 9, 365, 2);
-  const infoBoxHeight = 62 + (txDetailsLines.length > 1 ? 12 : 0);
   page.drawRectangle({
     x: 36,
     y: cursorY - infoBoxHeight,
@@ -260,34 +561,36 @@ export async function buildInvoicePdf(data: InvoiceData): Promise<Uint8Array> {
     borderWidth: 0.8,
   });
 
-  const labelX = 48;
-  const valueX = 180;
+  const valueX = 160;
   let infoY = cursorY - 17;
 
   // Mode de paiement + Statut
   page.drawText("Mode de paiement :", { x: labelX, y: infoY, size: 9, font, color: MUTED });
-  page.drawText(clipToWidth(data.paymentMethod || "—", bold, 9.5, 190), { x: valueX, y: infoY, size: 9.5, font: bold, color: BLACK });
 
   const statusInfo = resolveStatusDisplay(data.status, data.paymentStatus);
   const badgeW = Math.max(66, bold.widthOfTextAtSize(statusInfo.label, 8.5) + 18);
   const badgeX = rightEdge - 12 - badgeW;
+  const statLabelW = font.widthOfTextAtSize("Statut :", 9);
+  const statLabelX = badgeX - statLabelW - 8;
+  const paymentMaxW = Math.max(80, statLabelX - valueX - 10);
+  page.drawText(clipToWidth(paymentMethodDisplay, bold, 9.5, paymentMaxW), { x: valueX, y: infoY, size: 9.5, font: bold, color: BLACK });
+
   page.drawRectangle({ x: badgeX, y: infoY - 4, width: badgeW, height: 16, color: statusInfo.bg, borderColor: statusInfo.color, borderWidth: 0.6 });
   const statusTextW = bold.widthOfTextAtSize(statusInfo.label, 8.5);
   page.drawText(statusInfo.label, { x: badgeX + (badgeW - statusTextW) / 2, y: infoY, size: 8.5, font: bold, color: statusInfo.color });
-  const statLabelW = font.widthOfTextAtSize("Statut :", 9);
-  page.drawText("Statut :", { x: badgeX - statLabelW - 8, y: infoY, size: 9, font, color: MUTED });
+  page.drawText("Statut :", { x: statLabelX, y: infoY, size: 9, font, color: MUTED });
 
-  // Détails de la transaction
+  // Détails dynamiques de la transaction ([Clé] : [Valeur])
   infoY -= 16;
-  page.drawText("Détails transaction :", { x: labelX, y: infoY, size: 9, font, color: MUTED });
-  txDetailsLines.forEach((lineText, idx) => {
-    page.drawText(lineText, { x: valueX, y: infoY - idx * 12, size: 9, font, color: BLACK });
+  wrappedDetailLines.forEach((lineText) => {
+    page.drawText(lineText, { x: labelX, y: infoY, size: detailFontSize, font, color: BLACK });
+    infoY -= detailLineStep;
   });
 
   // Référence de la transaction
-  infoY -= 16 + (txDetailsLines.length > 1 ? 12 : 0);
+  infoY -= 3;
   page.drawText("Référence transaction :", { x: labelX, y: infoY, size: 9, font, color: MUTED });
-  page.drawText(clipToWidth(data.id, bold, 9, 365), { x: valueX, y: infoY, size: 9, font: bold, color: BLACK });
+  page.drawText(clipToWidth(data.id, bold, 9, detailMaxWidth - (valueX - labelX)), { x: valueX, y: infoY, size: 9, font: bold, color: BLACK });
 
   cursorY -= infoBoxHeight + 18;
 

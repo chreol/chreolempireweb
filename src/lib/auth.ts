@@ -7,7 +7,7 @@ import { ensureGoogleUser } from "@/lib/authUsers";
 import { sendWelcomeEmail } from "@/lib/emails/welcomeEmail";
 
 const supabaseUrl = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || "https://placeholder.supabase.co";
-const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || "placeholder";
+const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "placeholder";
 if (process.env.VERCEL && !(process.env.NEXTAUTH_URL ?? "").startsWith("https://")) {
   process.env.NEXTAUTH_URL = "https://shop.chreolempire.com";
 }
@@ -82,15 +82,27 @@ export const authOptions: NextAuthOptions = {
           console.warn("[Auth][Credentials] authorize abandon : email ou mot de passe manquant");
           return null;
         }
-        const supabase = createAdminSupabaseClient();
-        const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+        let data: { user: { id: string; email?: string; email_confirmed_at?: string | null; user_metadata?: Record<string, unknown> } | null } | null = null;
+        let error: { name?: string; code?: string; status?: number; message?: string } | null = null;
+        try {
+          const supabase = createAdminSupabaseClient();
+          const res = await supabase.auth.signInWithPassword({ email, password });
+          data = res.data;
+          error = res.error;
+        } catch (err) {
+          console.error("[Auth][Credentials] authorize exception :", {
+            email,
+            error: err instanceof Error ? err.message : String(err),
+          });
+          return null;
+        }
         if (error || !data?.user) {
           console.error("[Auth][Credentials] authorize erreur Supabase :", {
             email,
-            name: error?.name ?? null,
             code: error?.code ?? null,
-            status: error?.status ?? null,
             message: error?.message ?? "utilisateur introuvable",
+            status: error?.status ?? null,
+            name: error?.name ?? null,
           });
           if (
             error?.code === "email_not_confirmed" ||

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { canDownloadInvoice } from "@/lib/companyInfo";
-import { buildInvoicePdf, resolveTransactionDetails, type InvoiceLine } from "@/lib/invoicePdf";
+import { buildInvoicePdf, resolvePaymentMethodName, resolveTransactionDetails, type InvoiceLine } from "@/lib/invoicePdf";
 
 export const runtime = "nodejs";
 
@@ -89,6 +89,7 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ orderId: s
     }
 
     const details = asRecord(order.details);
+    const paymentDetails = asRecord(details.payment_details);
     const total = Number(order.total ?? 0);
     const commission = Number(details.commission ?? 0);
     const operatorFee = Number(details.operatorFee ?? 0);
@@ -99,7 +100,9 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ orderId: s
       clientName: order.client_name ?? "",
       clientEmail: order.client_email ?? "",
       clientPhone,
-      paymentMethod: String(details.payment_label || order.payment_method || ""),
+      paymentMethod: resolvePaymentMethodName(details, order.payment_method ?? ""),
+      paymentDetails,
+      orderDetails: details,
       transactionDetails: resolveTransactionDetails(details, clientPhone),
       status: order.status ?? "",
       paymentStatus: order.payment_status ?? null,
