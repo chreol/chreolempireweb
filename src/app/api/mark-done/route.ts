@@ -435,11 +435,15 @@ export async function GET(request: Request): Promise<Response> {
   if (!isCancel) {
     const goods = (summary?.it ?? []).reduce((sum, i) => sum + (Number(i.t) || 0), 0);
     const invoiceData: InvoiceData = {
-      id: ref,
+      id: orderId || ref,
       createdAt: new Date().toISOString(),
       clientName: name || "",
       clientEmail: email,
       clientPhone: summary?.ph ?? "",
+      paymentMethod: summary?.pm ?? "",
+      transactionDetails: summary?.ph ? `Tél : ${summary.ph}` : "—",
+      status: "done",
+      paymentStatus: "paid",
       lines: (summary?.it ?? []).map((i) => ({ name: i.n, qty: Math.max(1, i.q || 1), price: (Number(i.t) || 0) / (i.q || 1) })),
       commission: Math.max(0, (Number(summary?.tot) || 0) - goods),
       commissionLabel: "Frais",

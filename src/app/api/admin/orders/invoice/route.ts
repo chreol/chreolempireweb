@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { getAdminSecret, verifyAdminToken } from "@/lib/adminAuth";
-import { buildInvoicePdf, type InvoiceLine } from "@/lib/invoicePdf";
+import { buildInvoicePdf, resolveTransactionDetails, type InvoiceLine } from "@/lib/invoicePdf";
 
 export const runtime = "nodejs";
 
@@ -47,7 +47,7 @@ export async function POST(req: NextRequest): Promise<Response> {
     if (!sbUrl || !key) return Response.json({ error: "Supabase non configuré" }, { status: 503 });
 
     const orderRes = await fetch(
-      `${sbUrl}/rest/v1/orders?id=eq.${encodeURIComponent(id)}&select=id,created_at,summary,total,client_name,client_email,client_phone,details&limit=1`,
+      `${sbUrl}/rest/v1/orders?id=eq.${encodeURIComponent(id)}&select=id,created_at,summary,total,payment_method,status,payment_status,client_name,client_email,client_phone,details&limit=1`,
       { headers: { apikey: key, Authorization: `Bearer ${key}` }, cache: "no-store" },
     );
     if (!orderRes.ok) return Response.json({ error: "Commande introuvable" }, { status: 502 });
@@ -61,15 +61,23 @@ export async function POST(req: NextRequest): Promise<Response> {
     const details = asRecord(order.details);
     const total = Number(order.total ?? 0);
     const commission = Number(details.commission ?? 0);
+    const operatorFee = Number(details.operatorFee ?? 0);
+    const clientPhone = String(order.client_phone ?? "");
     const pdf = await buildInvoicePdf({
       id,
       createdAt: String(order.created_at ?? ""),
       clientName: String(order.client_name ?? ""),
       clientEmail: email,
-      clientPhone: String(order.client_phone ?? ""),
+      clientPhone,
+      paymentMethod: String(details.payment_label || order.payment_method || ""),
+      transactionDetails: resolveTransactionDetails(details, clientPhone),
+      status: String(order.status ?? ""),
+      paymentStatus: typeof order.payment_status === "string" ? order.payment_status : null,
       lines: linesFrom(details, String(order.summary ?? ""), total),
       commission: Number.isFinite(commission) ? commission : 0,
       commissionLabel: String(details.commissionLabel ?? "Frais"),
+      operatorFee: Number.isFinite(operatorFee) ? operatorFee : 0,
+      operatorFeeLabel: typeof details.operatorFeeLabel === "string" ? details.operatorFeeLabel : "",
       total,
     });
 

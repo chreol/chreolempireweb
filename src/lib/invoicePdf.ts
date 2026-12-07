@@ -3,6 +3,8 @@ import { readFileSync } from "fs";
 import path from "path";
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import { COMPANY } from "@/lib/companyInfo";
+import { workflowOf } from "@/lib/orderWorkflow";
+import { paymentProcedureText } from "@/lib/services";
 
 export interface InvoiceLine {
   name: string;
@@ -16,17 +18,38 @@ export interface InvoiceData {
   clientName: string;
   clientEmail: string;
   clientPhone: string;
+  paymentMethod?: string;
+  transactionDetails?: string;
+  status?: string;
+  paymentStatus?: string | null;
   lines: InvoiceLine[];
   commission: number;
   commissionLabel: string;
+  operatorFee?: number;
+  operatorFeeLabel?: string;
   total: number;
 }
 
 const GOLD = rgb(0.788, 0.659, 0.298);
-const BLACK = rgb(0.04, 0.04, 0.04);
-const MUTED = rgb(0.35, 0.35, 0.35);
+const BLACK = rgb(0.05, 0.05, 0.05);
+const MUTED = rgb(0.36, 0.36, 0.36);
+const BORDER = rgb(0.87, 0.85, 0.80);
+const PANEL_BG = rgb(0.98, 0.975, 0.96);
+const ROW_ALT = rgb(0.975, 0.968, 0.945);
 const BLUE = rgb(0.12, 0.35, 0.72);
+const GREEN = rgb(0.08, 0.52, 0.27);
+const GREEN_BG = rgb(0.90, 0.97, 0.92);
+const AMBER = rgb(0.71, 0.42, 0.04);
+const AMBER_BG = rgb(0.99, 0.95, 0.86);
+const RED = rgb(0.76, 0.16, 0.16);
+const RED_BG = rgb(0.99, 0.91, 0.91);
 const WHITE = rgb(1, 1, 1);
+
+const WINANSI_EXTRAS = new Set([
+  0x20AC, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030,
+  0x0160, 0x2039, 0x0152, 0x017D, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022,
+  0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x017E, 0x0178,
+]);
 
 function money(n: number): string {
   const safe = Math.round(Number.isFinite(n) ? n : 0);
@@ -34,108 +57,372 @@ function money(n: number): string {
   return `${safe < 0 ? "-" : ""}${grouped} FCFA`;
 }
 
-/** Helvetica (WinAnsi) refuse les accents et l'espace fine de toLocaleString("fr-FR"). */
-function clip(text: string, max: number): string {
-  const clean = text
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[–—]/g, "-")
-    .replace(/[^\x20-\x7E]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  return clean.length > max ? `${clean.slice(0, Math.max(0, max - 3))}...` : clean;
+/**
+ * Normalise un texte pour la police standard Helvetica (WinAnsi).
+ * Conserve les accents français (é, è, ê, à, ç, É, À...) tout en filtrant
+ * les caractères hors WinAnsi (emojis, espaces fines \u202F, etc.).
+ */
+function toWinAnsi(text: string): string {
+  const normalized = String(text ?? "")
+    .normalize("NFC")
+    .replace(/[\u202F\u00A0\u2009\u2007]/g, " ")
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+    .replace(/→/g, "->")
+    .replace(/×/g, "x");
+
+  let out = "";
+  for (const ch of normalized) {
+    const code = ch.charCodeAt(0);
+    if ((code >= 0x20 && code <= 0x7E) || (code >= 0xA0 && code <= 0xFF) || WINANSI_EXTRAS.has(code)) {
+      out += ch;
+    } else if (code === 0x09 || code === 0x0A || code === 0x0D) {
+      out += " ";
+    }
+  }
+  return out.replace(/\s+/g, " ").trim();
+}
+
+/** Supprime les doublons accidentels de libellés (ex: "Frais de recharge UFAFrais de recharge UBA"). */
+function dedupeText(text: string): string {
+  const clean = toWinAnsi(text);
+  if (clean.length < 6) return clean;
+  if (clean.length % 2 === 0) {
+    const half = clean.length / 2;
+    if (clean.slice(0, half) === clean.slice(half)) {
+      return clean.slice(0, half).trim();
+    }
+  }
+  const repeatedFee = clean.match(/^(Frais\b[^]{3,}?)(Frais\s+de\b.*)$/i);
+  if (repeatedFee) {
+    return repeatedFee[2].trim();
+  }
+  return clean;
+}
+
+function clipToWidth(text: string, font: PDFFont, size: number, maxWidth: number): string {
+  const clean = toWinAnsi(text);
+  if (!clean || font.widthOfTextAtSize(clean, size) <= maxWidth) return clean;
+  let end = clean.length;
+  while (end > 0 && font.widthOfTextAtSize(`${clean.slice(0, end)}...`, size) > maxWidth) {
+    end -= 1;
+  }
+  return end > 0 ? `${clean.slice(0, end).trimEnd()}...` : "";
+}
+
+function wrapText(text: string, font: PDFFont, size: number, maxWidth: number, maxLines = 2): string[] {
+  const clean = toWinAnsi(text);
+  if (!clean) return ["—"];
+  if (font.widthOfTextAtSize(clean, size) <= maxWidth) return [clean];
+
+  const words = clean.split(" ");
+  const lines: string[] = [];
+  let current = "";
+
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i];
+    const candidate = current ? `${current} ${word}` : word;
+    if (font.widthOfTextAtSize(candidate, size) <= maxWidth) {
+      current = candidate;
+    } else {
+      if (current) {
+        lines.push(current);
+        current = word;
+      } else {
+        lines.push(clipToWidth(word, font, size, maxWidth));
+        current = "";
+      }
+      if (lines.length >= maxLines - 1) {
+        const rest = [current, ...words.slice(i + 1)].filter(Boolean).join(" ");
+        if (rest) lines.push(clipToWidth(rest, font, size, maxWidth));
+        return lines.slice(0, maxLines);
+      }
+    }
+  }
+  if (current && lines.length < maxLines) lines.push(current);
+  return lines.length > 0 ? lines : [clipToWidth(clean, font, size, maxWidth)];
+}
+
+function drawRightText(page: PDFPage, text: string, rightX: number, y: number, size: number, font: PDFFont, color: ReturnType<typeof rgb>) {
+  const safe = toWinAnsi(text);
+  const w = font.widthOfTextAtSize(safe, size);
+  page.drawText(safe, { x: rightX - w, y, size, font, color });
+}
+
+function resolveStatusDisplay(status?: string, paymentStatus?: string | null): { label: string; color: ReturnType<typeof rgb>; bg: ReturnType<typeof rgb> } {
+  const raw = toWinAnsi(status ?? "").toUpperCase();
+  if (raw === "LIVRÉE" || raw === "LIVREE") return { label: "LIVRÉE", color: GREEN, bg: GREEN_BG };
+  if (raw === "PAYÉE" || raw === "PAYEE") return { label: "PAYÉE", color: GREEN, bg: GREEN_BG };
+  if (raw === "ANNULÉE" || raw === "ANNULEE") return { label: "ANNULÉE", color: RED, bg: RED_BG };
+
+  const flow = workflowOf(status ?? (paymentStatus ? undefined : "done"), paymentStatus);
+  if (flow === "DELIVERED") return { label: "LIVRÉE", color: GREEN, bg: GREEN_BG };
+  if (flow === "PAID") return { label: "PAYÉE", color: GREEN, bg: GREEN_BG };
+  if (flow === "PROCESSING") return { label: "EN COURS", color: AMBER, bg: AMBER_BG };
+  if (flow === "CANCELLED") return { label: "ANNULÉE", color: RED, bg: RED_BG };
+  return { label: "EN ATTENTE", color: AMBER, bg: AMBER_BG };
 }
 
 function drawSeal(page: PDFPage, font: PDFFont, bold: PDFFont, x: number, y: number) {
-  page.drawEllipse({ x, y, xScale: 54, yScale: 54, borderColor: BLUE, borderWidth: 2 });
-  page.drawEllipse({ x, y, xScale: 46, yScale: 46, borderColor: BLUE, borderWidth: 0.8 });
-  page.drawText("CHREOL EMPIRE", { x: x - 40, y: y + 6, size: 8, font: bold, color: BLUE });
-  page.drawText("SARL", { x: x - 10, y: y - 8, size: 8, font: bold, color: BLUE });
-  page.drawText("YAOUNDE", { x: x - 22, y: y - 22, size: 7, font, color: BLUE });
+  page.drawEllipse({ x, y, xScale: 52, yScale: 52, borderColor: BLUE, borderWidth: 2 });
+  page.drawEllipse({ x, y, xScale: 44, yScale: 44, borderColor: BLUE, borderWidth: 0.8 });
+  page.drawText("CHREOL EMPIRE", { x: x - 38, y: y + 8, size: 8, font: bold, color: BLUE });
+  page.drawText("SARL", { x: x - 11, y: y - 5, size: 8, font: bold, color: BLUE });
+  page.drawText(toWinAnsi("YAOUNDÉ"), { x: x - 20, y: y - 19, size: 7, font, color: BLUE });
+}
+
+function drawFooter(page: PDFPage, width: number, font: PDFFont, bold: PDFFont) {
+  page.drawLine({ start: { x: 36, y: 54 }, end: { x: width - 36, y: 54 }, thickness: 0.8, color: GOLD });
+  page.drawText(
+    toWinAnsi(`${COMPANY.name} - ${COMPANY.headquarters}`),
+    { x: 36, y: 40, size: 8, font: bold, color: BLACK },
+  );
+  page.drawText(
+    toWinAnsi(`RCCM : ${COMPANY.rccm}  |  NIU : ${COMPANY.niu}  |  Tél : ${COMPANY.phone}`),
+    { x: 36, y: 28, size: 8, font, color: MUTED },
+  );
+  page.drawText(
+    toWinAnsi(`Email : ${COMPANY.email}  |  Site web : ${COMPANY.website}`),
+    { x: 36, y: 16, size: 7.5, font, color: MUTED },
+  );
 }
 
 export async function buildInvoicePdf(data: InvoiceData): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
-  const page = doc.addPage([595.28, 841.89]);
+  let page = doc.addPage([595.28, 841.89]);
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
   const { width, height } = page.getSize();
+  const rightEdge = width - 36;
 
+  // En-tête société
   page.drawRectangle({ x: 0, y: height - 118, width, height: 118, color: BLACK });
   page.drawRectangle({ x: 0, y: height - 122, width, height: 4, color: GOLD });
 
   try {
     const logo = await readFile(path.join(process.cwd(), "public", "assets", "Logo_Chreol_Empire_revue-removebg-preview.png"));
     const image = await doc.embedPng(logo);
-    page.drawImage(image, { x: 36, y: height - 100, width: 64, height: 64 });
+    page.drawImage(image, { x: 36, y: height - 98, width: 64, height: 64 });
   } catch {
-    page.drawText("CE", { x: 48, y: height - 78, size: 22, font: bold, color: GOLD });
+    page.drawText("CE", { x: 48, y: height - 76, size: 22, font: bold, color: GOLD });
   }
 
-  page.drawText(COMPANY.name, { x: 116, y: height - 48, size: 16, font: bold, color: GOLD });
-  page.drawText(clip(COMPANY.headquarters, 70), { x: 116, y: height - 66, size: 9, font, color: WHITE });
-  page.drawText(`RCCM ${COMPANY.rccm}  |  NIU ${COMPANY.niu}`, { x: 116, y: height - 80, size: 8, font, color: WHITE });
-  page.drawText(`Tel ${COMPANY.phone}  |  WhatsApp ${COMPANY.whatsapp}`, { x: 116, y: height - 94, size: 8, font, color: WHITE });
-  page.drawText(`${COMPANY.email}  |  ${COMPANY.website}`, { x: 116, y: height - 108, size: 8, font, color: WHITE });
+  page.drawText(toWinAnsi(COMPANY.name), { x: 116, y: height - 42, size: 16, font: bold, color: GOLD });
+  page.drawText(toWinAnsi(COMPANY.headquarters), { x: 116, y: height - 60, size: 9, font, color: WHITE });
+  page.drawText(toWinAnsi(`RCCM : ${COMPANY.rccm}  |  NIU : ${COMPANY.niu}`), { x: 116, y: height - 75, size: 8, font, color: WHITE });
+  page.drawText(toWinAnsi(`Tél : ${COMPANY.phone}  |  WhatsApp : ${COMPANY.whatsapp}`), { x: 116, y: height - 89, size: 8, font, color: WHITE });
+  page.drawText(toWinAnsi(`${COMPANY.email}  |  ${COMPANY.website}`), { x: 116, y: height - 103, size: 8, font, color: WHITE });
 
+  // Titre & date alignés à droite sans chevauchement
   const issued = new Date(data.createdAt);
   const dateLabel = Number.isNaN(issued.getTime())
     ? ""
     : issued.toLocaleDateString("fr-FR", { day: "2-digit", month: "long", year: "numeric" });
 
   page.drawText("FACTURE", { x: 36, y: height - 160, size: 22, font: bold, color: BLACK });
-  page.drawText(clip(`N° ${data.id}`, 42), { x: 500, y: height - 158, size: 12, font: bold, color: GOLD });
-  page.drawText(clip(dateLabel, 40), { x: 360, y: height - 156, size: 10, font, color: MUTED });
+  drawRightText(page, clipToWidth(`N° ${data.id}`, bold, 10.5, 250), rightEdge, height - 152, 10.5, bold, GOLD);
+  if (dateLabel) {
+    drawRightText(page, `Émise le ${dateLabel}`, rightEdge, height - 168, 9, font, MUTED);
+  }
+  page.drawLine({ start: { x: 36, y: height - 178 }, end: { x: rightEdge, y: height - 178 }, thickness: 0.8, color: BORDER });
 
-  page.drawText("CLIENT", { x: 36, y: height - 196, size: 9, font: bold, color: GOLD });
-  page.drawText(clip(data.clientName || "Client", 48), { x: 36, y: height - 214, size: 12, font: bold, color: BLACK });
-  page.drawText(clip(data.clientEmail || "—", 48), { x: 36, y: height - 230, size: 10, font, color: MUTED });
-  page.drawText(clip(data.clientPhone || "—", 32), { x: 36, y: height - 246, size: 10, font, color: MUTED });
+  // Bloc Client
+  let cursorY = height - 194;
+  page.drawText("CLIENT", { x: 36, y: cursorY, size: 8.5, font: bold, color: GOLD });
+  cursorY -= 8;
+  const clientBoxHeight = 56;
+  page.drawRectangle({
+    x: 36,
+    y: cursorY - clientBoxHeight,
+    width: width - 72,
+    height: clientBoxHeight,
+    color: PANEL_BG,
+    borderColor: BORDER,
+    borderWidth: 0.8,
+  });
+  page.drawText(clipToWidth(data.clientName || "Client", bold, 11, width - 96), { x: 48, y: cursorY - 17, size: 11, font: bold, color: BLACK });
+  page.drawText(clipToWidth(`Email : ${data.clientEmail || "—"}`, font, 9.5, width - 96), { x: 48, y: cursorY - 33, size: 9.5, font, color: MUTED });
+  page.drawText(clipToWidth(`Téléphone : ${data.clientPhone || "—"}`, font, 9.5, width - 96), { x: 48, y: cursorY - 47, size: 9.5, font, color: MUTED });
+  cursorY -= clientBoxHeight + 16;
 
-  const tableTop = height - 286;
-  page.drawRectangle({ x: 36, y: tableTop - 22, width: 523, height: 22, color: BLACK });
-  page.drawText("Designation", { x: 46, y: tableTop - 15, size: 9, font: bold, color: GOLD });
-  page.drawText("Qte", { x: 340, y: tableTop - 15, size: 9, font: bold, color: GOLD });
-  page.drawText("Prix", { x: 400, y: tableTop - 15, size: 9, font: bold, color: GOLD });
-  page.drawText("Montant", { x: 470, y: tableTop - 15, size: 9, font: bold, color: GOLD });
+  // Bloc Informations de Commande (juste en dessous du bloc client)
+  page.drawText("INFORMATIONS DE COMMANDE", { x: 36, y: cursorY, size: 8.5, font: bold, color: GOLD });
+  cursorY -= 8;
 
-  const lines = data.lines.length > 0 ? data.lines.slice(0, 12) : [{ name: "Commande", qty: 1, price: data.total }];
-  let y = tableTop - 42;
-  lines.forEach((line, index) => {
-    const qty = Number.isFinite(line.qty) && line.qty > 0 ? line.qty : 1;
-    const unit = Number.isFinite(line.price) ? line.price : 0;
-    if (index % 2 === 0) {
-      page.drawRectangle({ x: 36, y: y - 6, width: 523, height: 20, color: rgb(0.97, 0.96, 0.93) });
-    }
-    page.drawText(clip(line.name || "Article", 42), { x: 46, y, size: 9, font, color: BLACK });
-    page.drawText(String(qty), { x: 346, y, size: 9, font, color: BLACK });
-    page.drawText(money(unit), { x: 390, y, size: 9, font, color: BLACK });
-    page.drawText(money(unit * qty), { x: 460, y, size: 9, font, color: BLACK });
-    y -= 22;
+  const txDetailsLines = wrapText(data.transactionDetails || "—", font, 9, 365, 2);
+  const infoBoxHeight = 62 + (txDetailsLines.length > 1 ? 12 : 0);
+  page.drawRectangle({
+    x: 36,
+    y: cursorY - infoBoxHeight,
+    width: width - 72,
+    height: infoBoxHeight,
+    color: PANEL_BG,
+    borderColor: BORDER,
+    borderWidth: 0.8,
   });
 
-  const goods = lines.reduce((sum, line) => sum + (line.price || 0) * (line.qty || 1), 0);
-  const fee = data.commission > 0 ? data.commission : Math.max(0, data.total - goods);
-  const base = fee > 0 ? data.total - fee : goods || data.total;
+  const labelX = 48;
+  const valueX = 180;
+  let infoY = cursorY - 17;
 
-  y -= 10;
-  page.drawText("Prix de base", { x: 340, y, size: 10, font, color: MUTED });
-  page.drawText(money(base), { x: 450, y, size: 10, font, color: BLACK });
-  y -= 16;
-  if (fee > 0) {
-    page.drawText(clip(data.commissionLabel || "Frais", 22), { x: 340, y, size: 10, font, color: MUTED });
-    page.drawText(money(fee), { x: 450, y, size: 10, font, color: BLACK });
+  // Mode de paiement + Statut
+  page.drawText("Mode de paiement :", { x: labelX, y: infoY, size: 9, font, color: MUTED });
+  page.drawText(clipToWidth(data.paymentMethod || "—", bold, 9.5, 190), { x: valueX, y: infoY, size: 9.5, font: bold, color: BLACK });
+
+  const statusInfo = resolveStatusDisplay(data.status, data.paymentStatus);
+  const badgeW = Math.max(66, bold.widthOfTextAtSize(statusInfo.label, 8.5) + 18);
+  const badgeX = rightEdge - 12 - badgeW;
+  page.drawRectangle({ x: badgeX, y: infoY - 4, width: badgeW, height: 16, color: statusInfo.bg, borderColor: statusInfo.color, borderWidth: 0.6 });
+  const statusTextW = bold.widthOfTextAtSize(statusInfo.label, 8.5);
+  page.drawText(statusInfo.label, { x: badgeX + (badgeW - statusTextW) / 2, y: infoY, size: 8.5, font: bold, color: statusInfo.color });
+  const statLabelW = font.widthOfTextAtSize("Statut :", 9);
+  page.drawText("Statut :", { x: badgeX - statLabelW - 8, y: infoY, size: 9, font, color: MUTED });
+
+  // Détails de la transaction
+  infoY -= 16;
+  page.drawText("Détails transaction :", { x: labelX, y: infoY, size: 9, font, color: MUTED });
+  txDetailsLines.forEach((lineText, idx) => {
+    page.drawText(lineText, { x: valueX, y: infoY - idx * 12, size: 9, font, color: BLACK });
+  });
+
+  // Référence de la transaction
+  infoY -= 16 + (txDetailsLines.length > 1 ? 12 : 0);
+  page.drawText("Référence transaction :", { x: labelX, y: infoY, size: 9, font, color: MUTED });
+  page.drawText(clipToWidth(data.id, bold, 9, 365), { x: valueX, y: infoY, size: 9, font: bold, color: BLACK });
+
+  cursorY -= infoBoxHeight + 18;
+
+  // Tableau des articles
+  const colQtyRight = 362;
+  const colPriceRight = 456;
+  const colAmountRight = 549;
+  const descMaxWidth = 264;
+
+  const drawTableHeader = (topY: number) => {
+    page.drawRectangle({ x: 36, y: topY - 22, width: width - 72, height: 22, color: BLACK });
+    page.drawText("Désignation", { x: 46, y: topY - 15, size: 9, font: bold, color: GOLD });
+    drawRightText(page, "Qté", colQtyRight, topY - 15, 9, bold, GOLD);
+    drawRightText(page, "Prix", colPriceRight, topY - 15, 9, bold, GOLD);
+    drawRightText(page, "Montant", colAmountRight, topY - 15, 9, bold, GOLD);
+  };
+
+  drawTableHeader(cursorY);
+  let y = cursorY - 22;
+
+  const rawLines = data.lines.length > 0 ? data.lines : [{ name: "Commande", qty: 1, price: data.total }];
+  const normalizedLines = rawLines.map((line) => {
+    const qty = Number.isFinite(line.qty) && line.qty > 0 ? Math.round(line.qty) : 1;
+    const unit = Number.isFinite(line.price) ? line.price : 0;
+    const lineTotal = Math.round(unit * qty);
+    return {
+      name: dedupeText(line.name || "Article") || "Article",
+      qty,
+      unit,
+      lineTotal,
+    };
+  });
+
+  normalizedLines.forEach((line, index) => {
+    const nameLines = wrapText(line.name, font, 9, descMaxWidth, 2);
+    const rowHeight = nameLines.length > 1 ? 32 : 22;
+
+    if (y - rowHeight < 185) {
+      drawFooter(page, width, font, bold);
+      page = doc.addPage([595.28, 841.89]);
+      y = height - 48;
+      drawTableHeader(y);
+      y -= 22;
+    }
+
+    if (index % 2 === 0) {
+      page.drawRectangle({ x: 36, y: y - rowHeight, width: width - 72, height: rowHeight, color: ROW_ALT });
+    }
+    page.drawLine({ start: { x: 36, y: y - rowHeight }, end: { x: rightEdge, y: y - rowHeight }, thickness: 0.4, color: BORDER });
+
+    const textY = y - 14;
+    nameLines.forEach((txt, idx) => {
+      page.drawText(txt, { x: 46, y: textY - idx * 11, size: 9, font, color: BLACK });
+    });
+    drawRightText(page, String(line.qty), colQtyRight, textY, 9, font, BLACK);
+    drawRightText(page, money(line.unit), colPriceRight, textY, 9, font, BLACK);
+    drawRightText(page, money(line.lineTotal), colAmountRight, textY, 9, bold, BLACK);
+
+    y -= rowHeight;
+  });
+
+  // Calcul cohérent des totaux : Prix de base === somme exacte des articles
+  const base = normalizedLines.reduce((sum, line) => sum + line.lineTotal, 0);
+  const grandTotal = Math.round(Number.isFinite(data.total) && data.total > 0 ? data.total : base);
+  const totalFees = Math.max(0, grandTotal - base);
+
+  const explicitCommission = Math.max(0, Math.round(Number.isFinite(data.commission) ? data.commission : 0));
+  const explicitOperatorFee = Math.max(0, Math.round(Number.isFinite(data.operatorFee) ? (data.operatorFee ?? 0) : 0));
+  const commLabel = dedupeText(data.commissionLabel || "Frais") || "Frais";
+  const opLabel = dedupeText(data.operatorFeeLabel || "Frais opérateur") || "Frais opérateur";
+
+  const feeRows: { label: string; amount: number }[] = [];
+  if (totalFees > 0) {
+    if (
+      explicitCommission > 0 &&
+      explicitOperatorFee > 0 &&
+      explicitCommission !== explicitOperatorFee &&
+      explicitCommission + explicitOperatorFee === totalFees
+    ) {
+      feeRows.push({ label: commLabel, amount: explicitCommission });
+      feeRows.push({ label: opLabel, amount: explicitOperatorFee });
+    } else {
+      const label = explicitCommission > 0 && explicitCommission === totalFees
+        ? commLabel
+        : explicitOperatorFee > 0 && explicitOperatorFee === totalFees
+          ? opLabel
+          : commLabel;
+      feeRows.push({ label, amount: totalFees });
+    }
+  }
+
+  const neededTotalsHeight = 56 + feeRows.length * 18;
+  if (y - neededTotalsHeight < 185) {
+    drawFooter(page, width, font, bold);
+    page = doc.addPage([595.28, 841.89]);
+    y = height - 60;
+  }
+
+  // Bloc des Totaux
+  y -= 18;
+  const totalsLeft = 296;
+  const totalsLabelMaxW = 148;
+
+  page.drawText("Prix de base", { x: totalsLeft, y, size: 10, font, color: MUTED });
+  drawRightText(page, money(base), colAmountRight, y, 10, bold, BLACK);
+  y -= 18;
+
+  for (const feeRow of feeRows) {
+    page.drawText(clipToWidth(feeRow.label, font, 9.5, totalsLabelMaxW), { x: totalsLeft, y, size: 9.5, font, color: MUTED });
+    drawRightText(page, money(feeRow.amount), colAmountRight, y, 9.5, font, BLACK);
     y -= 18;
   }
-  page.drawRectangle({ x: 330, y: y - 8, width: 229, height: 24, color: BLACK });
-  page.drawText("TOTAL", { x: 342, y: y, size: 11, font: bold, color: GOLD });
-  page.drawText(money(data.total), { x: 430, y: y, size: 11, font: bold, color: WHITE });
+
+  y -= 4;
+  page.drawRectangle({ x: totalsLeft - 10, y: y - 10, width: rightEdge - (totalsLeft - 10), height: 28, color: BLACK });
+  page.drawRectangle({ x: totalsLeft - 10, y: y - 10, width: 4, height: 28, color: GOLD });
+  page.drawText("TOTAL À PAYER", { x: totalsLeft + 2, y: y - 1, size: 10.5, font: bold, color: GOLD });
+  drawRightText(page, money(grandTotal), colAmountRight, y - 1, 11, bold, WHITE);
+
+  // Cachet bleu en bas à droite & bloc remerciement à gauche
+  page.drawText("Merci de votre confiance.", { x: 36, y: 122, size: 11.5, font: bold, color: BLACK });
+  page.drawText(toWinAnsi(`Facture générée par ${COMPANY.name}.`), { x: 36, y: 104, size: 8.5, font, color: MUTED });
+  page.drawText("Document valable comme justificatif de paiement.", { x: 36, y: 90, size: 8.5, font, color: MUTED });
 
   let stamped = false;
   try {
     const seal = readFileSync(path.join(process.cwd(), "public", "Cachet", "Cachet CHREOL EMPIRE SARL.png"));
     const image = await doc.embedPng(seal);
-    page.drawImage(image, { x: 36, y: 46, width: 132, height: 132 });
+    const dims = image.scaleToFit(126, 126);
+    page.drawImage(image, {
+      x: rightEdge - dims.width,
+      y: 62,
+      width: dims.width,
+      height: dims.height,
+    });
     stamped = true;
   } catch (err) {
     const code = err && typeof err === "object" && "code" in err ? String((err as { code: unknown }).code) : "";
@@ -143,9 +430,33 @@ export async function buildInvoicePdf(data: InvoiceData): Promise<Uint8Array> {
       console.error("[invoice-pdf] cachet non charge, facture sans cachet", err);
     }
   }
-  if (!stamped) drawSeal(page, font, bold, 110, 118);
-  page.drawText("Merci de votre confiance", { x: 190, y: 108, size: 12, font: bold, color: BLACK });
-  page.drawText(COMPANY.name, { x: 190, y: 90, size: 8, font, color: MUTED });
+  if (!stamped) drawSeal(page, font, bold, rightEdge - 60, 120);
+
+  drawFooter(page, width, font, bold);
 
   return doc.save();
+}
+
+export function resolveTransactionDetails(details: Record<string, unknown>, fallbackPhone?: string): string {
+  const rawPayment = details.payment_details;
+  const paymentObj = rawPayment && typeof rawPayment === "object" && !Array.isArray(rawPayment)
+    ? (rawPayment as Record<string, unknown>)
+    : {};
+  const strMap = Object.fromEntries(Object.entries(paymentObj).map(([k, v]) => [k, String(v ?? "")]));
+  const procedure = paymentProcedureText(strMap);
+  if (procedure) return procedure;
+
+  const wallet = typeof details.cryptoWallet === "string" ? details.cryptoWallet.trim() : "";
+  const network = typeof details.cryptoNetwork === "string" ? details.cryptoNetwork.trim() : "TRC20";
+  if (wallet) return `Wallet ${network} : ${wallet}`;
+
+  const payoutTarget = typeof details.payoutTarget === "string" ? details.payoutTarget.trim() : "";
+  if (payoutTarget) return payoutTarget;
+
+  const paypalEmail = typeof details.paypalEmail === "string" ? details.paypalEmail.trim() : "";
+  const payLabel = String(details.payment_label ?? "").toLowerCase();
+  if (paypalEmail && payLabel.includes("paypal")) return `PayPal : ${paypalEmail}`;
+
+  const phone = (fallbackPhone ?? "").trim();
+  return phone ? `Tél : ${phone}` : "—";
 }

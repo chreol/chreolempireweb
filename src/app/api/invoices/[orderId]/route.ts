@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { canDownloadInvoice } from "@/lib/companyInfo";
-import { buildInvoicePdf, type InvoiceLine } from "@/lib/invoicePdf";
+import { buildInvoicePdf, resolveTransactionDetails, type InvoiceLine } from "@/lib/invoicePdf";
 
 export const runtime = "nodejs";
 
@@ -10,6 +10,7 @@ interface OrderRow {
   created_at?: string;
   summary?: string;
   total?: number;
+  payment_method?: string;
   status?: string;
   payment_status?: string;
   client_name?: string;
@@ -65,7 +66,7 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ orderId: s
     if (!sbUrl || !key) return Response.json({ error: "Stockage non configuré" }, { status: 503 });
 
     const res = await fetch(
-      `${sbUrl}/rest/v1/orders?id=eq.${encodeURIComponent(id)}&select=id,created_at,summary,total,status,payment_status,client_name,client_email,client_phone,user_id,details&limit=1`,
+      `${sbUrl}/rest/v1/orders?id=eq.${encodeURIComponent(id)}&select=id,created_at,summary,total,payment_method,status,payment_status,client_name,client_email,client_phone,user_id,details&limit=1`,
       { headers: { apikey: key, Authorization: `Bearer ${key}` }, cache: "no-store" },
     );
     if (!res.ok) return Response.json({ error: "Commande introuvable" }, { status: 502 });
@@ -90,15 +91,23 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ orderId: s
     const details = asRecord(order.details);
     const total = Number(order.total ?? 0);
     const commission = Number(details.commission ?? 0);
+    const operatorFee = Number(details.operatorFee ?? 0);
+    const clientPhone = order.client_phone ?? "";
     const pdf = await buildInvoicePdf({
       id: order.id,
       createdAt: order.created_at ?? "",
       clientName: order.client_name ?? "",
       clientEmail: order.client_email ?? "",
-      clientPhone: order.client_phone ?? "",
+      clientPhone,
+      paymentMethod: String(details.payment_label || order.payment_method || ""),
+      transactionDetails: resolveTransactionDetails(details, clientPhone),
+      status: order.status ?? "",
+      paymentStatus: order.payment_status ?? null,
       lines: linesFrom(details, order.summary ?? "", total),
       commission: Number.isFinite(commission) ? commission : 0,
       commissionLabel: String(details.commissionLabel ?? "Frais"),
+      operatorFee: Number.isFinite(operatorFee) ? operatorFee : 0,
+      operatorFeeLabel: typeof details.operatorFeeLabel === "string" ? details.operatorFeeLabel : "",
       total,
     });
 
