@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { supabase } from "@/lib/supabase";
 
 export default function ResetPasswordPage() {
   const router = useRouter();
@@ -15,11 +16,73 @@ export default function ResetPasswordPage() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    let active = true;
     const hash = new URLSearchParams(window.location.hash.replace(/^#/, ""));
     const query = new URLSearchParams(window.location.search);
-    const type = hash.get("type") || query.get("type");
-    const token = hash.get("access_token") || query.get("access_token") || "";
-    if (type === "recovery" && token) setAccessToken(token);
+    const linkError = hash.get("error") || query.get("error");
+    if (linkError) {
+      setError("Ce lien de réinitialisation est invalide ou expiré. Veuillez en demander un nouveau.");
+    }
+
+    const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!active) return;
+      if (event === "PASSWORD_RECOVERY" && session?.access_token) {
+        setAccessToken(session.access_token);
+        setError("");
+      }
+    });
+
+    async function hydrateRecoverySession() {
+      const type = hash.get("type") || query.get("type");
+      const token = hash.get("access_token") || query.get("access_token") || "";
+      const refreshToken = hash.get("refresh_token") || query.get("refresh_token") || "";
+      const code = query.get("code");
+      const tokenHash = query.get("token_hash");
+
+      if (type === "recovery" && token) {
+        if (active) {
+          setAccessToken(token);
+          setError("");
+        }
+        if (refreshToken) {
+          await supabase.auth.setSession({ access_token: token, refresh_token: refreshToken }).catch(() => null);
+        }
+        return;
+      }
+
+      if (code) {
+        const { data, error: exchangeError } = await supabase.auth.exchangeCodeForSession(code);
+        if (!active) return;
+        if (exchangeError || !data.session?.access_token) {
+          setError("Ce lien de réinitialisation est invalide ou expiré. Veuillez en demander un nouveau.");
+          return;
+        }
+        setAccessToken(data.session.access_token);
+        setError("");
+        return;
+      }
+
+      if (tokenHash && type === "recovery") {
+        const { data, error: verifyError } = await supabase.auth.verifyOtp({
+          token_hash: tokenHash,
+          type: "recovery",
+        });
+        if (!active) return;
+        if (verifyError || !data.session?.access_token) {
+          setError("Ce lien de réinitialisation est invalide ou expiré. Veuillez en demander un nouveau.");
+          return;
+        }
+        setAccessToken(data.session.access_token);
+        setError("");
+      }
+    }
+
+    void hydrateRecoverySession();
+
+    return () => {
+      active = false;
+      authListener.subscription.unsubscribe();
+    };
   }, []);
 
   async function handleForgot(e: React.FormEvent) {

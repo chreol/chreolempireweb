@@ -17,13 +17,24 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Service indisponible." }, { status: 503 });
     }
 
-    const redirectTo = `${process.env.NEXTAUTH_URL ?? "https://shop.chreolempire.com"}/reset-password`;
+    const siteUrl = (
+      process.env.VERCEL && !(process.env.NEXTAUTH_URL ?? "").startsWith("https://")
+        ? "https://shop.chreolempire.com"
+        : process.env.NEXTAUTH_URL || "https://shop.chreolempire.com"
+    ).replace(/\/$/, "");
+    const redirectTo = `${siteUrl}/reset-password`;
     const supabase = createClient(url, key, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
     const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
     if (error) {
-      console.error("[auth/forgot-password]", error.message);
+      console.error("[auth/forgot-password] erreur Supabase :", {
+        email,
+        redirectTo,
+        code: error.code ?? null,
+        status: error.status ?? null,
+        message: error.message,
+      });
       return NextResponse.json({ error: "Impossible d'envoyer l'email de réinitialisation." }, { status: 500 });
     }
 

@@ -19,12 +19,19 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Le mot de passe doit contenir au moins 8 caractères." }, { status: 400 });
     }
 
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "https://placeholder.supabase.co";
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL || "https://placeholder.supabase.co";
     const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
     if (!supabaseServiceKey) {
       console.error("[auth/register] SUPABASE_SERVICE_ROLE_KEY manquante");
       return NextResponse.json({ error: "Service de création de compte temporairement indisponible. Veuillez réessayer dans quelques instants." }, { status: 503 });
     }
+
+    const siteUrl = (
+      process.env.VERCEL && !(process.env.NEXTAUTH_URL ?? "").startsWith("https://")
+        ? "https://shop.chreolempire.com"
+        : process.env.NEXTAUTH_URL || "https://shop.chreolempire.com"
+    ).replace(/\/$/, "");
+    const emailRedirectTo = `${siteUrl}/compte`;
 
     const supabase = createSupabaseAdminClient(
       supabaseUrl,
@@ -32,26 +39,41 @@ export async function POST(req: Request) {
       { auth: { persistSession: false, autoRefreshToken: false } },
     );
 
-    let { data, error } = await supabase.auth.signUp({
+    const { data, error } = await supabase.auth.signUp({
       email,
       password,
-      options: { data: { full_name: name } },
+      options: {
+        data: { full_name: name },
+        emailRedirectTo,
+      },
     });
 
-    if (error?.message?.toLowerCase().includes("rate limit")) {
-      console.error("[auth/register] signUp limité, repli sans email de confirmation");
-      const created = await supabase.auth.admin.createUser({
-        email,
-        password,
-        email_confirm: true,
-        user_metadata: { full_name: name },
-      });
-      data = { user: created.data.user, session: null };
-      error = created.error;
-    }
+    console.log("[auth/register] signUp résultat :", {
+      email,
+      emailRedirectTo,
+      userId: data?.user?.id ?? null,
+      emailConfirmedAt: data?.user?.email_confirmed_at ?? null,
+      confirmationSentAt: data?.user?.confirmation_sent_at ?? null,
+      identitiesCount: Array.isArray(data?.user?.identities) ? data.user.identities.length : null,
+      hasSession: Boolean(data?.session),
+      errorCode: error?.code ?? null,
+      errorStatus: error?.status ?? null,
+      errorMessage: error?.message ?? null,
+    });
 
     if (error) {
       const errorMessage = error.message?.toLowerCase() ?? "";
+      if (errorMessage.includes("rate limit") || error.status === 429) {
+        console.error("[auth/register] SMTP / rate limit Supabase dépassé :", {
+          code: error.code ?? null,
+          status: error.status ?? null,
+          message: error.message,
+        });
+        return NextResponse.json(
+          { error: "Trop de tentatives ou quota d'envoi d'email dépassé. Veuillez réessayer dans quelques minutes." },
+          { status: 429 },
+        );
+      }
       if (errorMessage.includes("already registered") || errorMessage.includes("already")) {
         return NextResponse.json({ error: "Cet email est déjà utilisé." }, { status: 409 });
       }
@@ -59,28 +81,43 @@ export async function POST(req: Request) {
         // Clé Supabase absente/invalide : message générique côté client (jamais de secret technique).
         return NextResponse.json({ error: "Service de création de compte temporairement indisponible. Veuillez réessayer dans quelques instants." }, { status: 503 });
       }
-      console.error("[auth/register] échec création utilisateur :", error.message);
+      console.error("[auth/register] échec création utilisateur :", {
+        code: error.code ?? null,
+        status: error.status ?? null,
+        message: error.message,
+      });
       return NextResponse.json({ error: error.message ?? "Création du compte impossible." }, { status: 500 });
     }
 
-    if (data.user?.id && !data.user.email_confirmed_at) {
-      const confirmed = await supabase.auth.admin.updateUserById(data.user.id, { email_confirm: true });
-      if (confirmed.error) {
-        console.error("[auth/register] confirmation :", confirmed.error.message);
-      }
+    // Supabase renvoie parfois un user factice avec identities: [] quand l'email existe déjà
+    if (data?.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+      console.warn("[auth/register] signUp silencieux : email déjà existant (identities vide)", { email });
+      return NextResponse.json({ error: "Cet email est déjà utilisé." }, { status: 409 });
+    }
+
+    const requiresConfirmation = Boolean(data?.user && !data.user.email_confirmed_at);
+    if (requiresConfirmation && !data?.user?.confirmation_sent_at) {
+      console.warn("[auth/register] confirmation_sent_at absent après signUp (vérifier SMTP / Brevo dans Supabase)", {
+        email,
+        userId: data?.user?.id ?? null,
+      });
     }
 
     try {
       await sendWelcomeEmail(data.user?.email ?? email, name);
-    } catch (error) {
-      console.error("[auth/register] email de bienvenue :", error instanceof Error ? error.message : "unknown");
+    } catch (err) {
+      console.error("[auth/register] email de bienvenue :", err instanceof Error ? err.message : "unknown");
     }
 
     if (data.user?.id) {
       await announceNewSignup(data.user.id, name, data.user.email ?? email);
     }
 
-    return NextResponse.json({ ok: true, user: { id: data?.user?.id ?? null, email: data?.user?.email ?? email } });
+    return NextResponse.json({
+      ok: true,
+      requiresConfirmation,
+      user: { id: data?.user?.id ?? null, email: data?.user?.email ?? email },
+    });
   } catch (e) {
     console.error("[auth/register] erreur :", e);
     return NextResponse.json({ error: "Erreur serveur." }, { status: 500 });

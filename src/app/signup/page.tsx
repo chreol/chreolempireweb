@@ -16,15 +16,17 @@ export default function SignUpPage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
+  const [needsConfirmation, setNeedsConfirmation] = useState(false);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError("");
+    const normalizedEmail = email.trim().toLowerCase();
     const res = await fetch("/api/auth/register", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, email, password }),
+      body: JSON.stringify({ name: name.trim(), email: normalizedEmail, password }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -32,7 +34,13 @@ export default function SignUpPage() {
       setBusy(false);
       return;
     }
-    const login = await signIn("credentials", { email, password, redirect: false, callbackUrl: "/compte" });
+    if (data?.requiresConfirmation) {
+      setNeedsConfirmation(true);
+      setBusy(false);
+      setDone(true);
+      return;
+    }
+    const login = await signIn("credentials", { email: normalizedEmail, password, redirect: false, callbackUrl: "/compte" });
     if (login?.ok) {
       router.push("/compte");
       router.refresh();
@@ -52,14 +60,18 @@ export default function SignUpPage() {
 
         {done ? (
           <div>
-            <p className="text-sm mb-6" style={{ color: "#4ADE80" }}>Compte créé avec succès.</p>
+            <p className="text-sm mb-6" style={{ color: "#4ADE80" }}>
+              {needsConfirmation
+                ? "Compte créé ! Un email de confirmation vous a été envoyé. Vérifiez votre boîte de réception (et vos spams) pour activer votre compte avant de vous connecter."
+                : "Compte créé avec succès."}
+            </p>
             <button
               type="button"
-              onClick={() => router.push("/compte")}
+              onClick={() => router.push(needsConfirmation ? "/signin" : "/compte")}
               className="w-full py-3 rounded-xl text-sm font-black text-black active:scale-[0.97]"
               style={{ background: "var(--gold)" }}
             >
-              Accéder à mon espace
+              {needsConfirmation ? "Aller à la connexion" : "Accéder à mon espace"}
             </button>
           </div>
         ) : (

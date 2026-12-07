@@ -49,7 +49,8 @@ export default function SignInPage() {
     e.preventDefault();
     setBusy(true);
     setError("");
-    const result = await signIn("credentials", { email, password, redirect: false });
+    const normalizedEmail = email.trim().toLowerCase();
+    const result = await signIn("credentials", { email: normalizedEmail, password, redirect: false });
     setBusy(false);
     if (result?.error || !result?.ok) {
       setError(result?.error && result.error !== "CredentialsSignin" ? result.error : "Email ou mot de passe incorrect.");
@@ -177,6 +178,19 @@ export default function SignInPage() {
             >
               {busy ? "Connexion..." : "Se connecter"}
             </button>
+
+            <div className="mt-4 text-center">
+              <p className="mb-2 text-xs text-white/70">Un problème avec votre mot de passe ?</p>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => signIn("google", { callbackUrl: "/compte" })}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 py-2.5 text-xs font-bold text-white transition-colors duration-150 hover:bg-white/10 active:scale-[0.96] disabled:opacity-50"
+              >
+                <GoogleMark />
+                Essayez avec Google
+              </button>
+            </div>
           </motion.form>
 
           <p className="mt-5 text-center text-sm text-white/70">

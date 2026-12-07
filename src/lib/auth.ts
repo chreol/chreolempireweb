@@ -69,20 +69,51 @@ export const authOptions: NextAuthOptions = {
         password: { label: "Mot de passe", type: "password" },
       },
       async authorize(credentials) {
-        const email = credentials?.email;
-        const password = credentials?.password;
-        if (!email || !password) return null;
+        const rawEmail = credentials?.email ?? "";
+        const email = rawEmail.trim().toLowerCase();
+        const password = credentials?.password ?? "";
+        console.log("[Auth][Credentials] authorize tentative :", {
+          rawEmailProvided: Boolean(rawEmail),
+          normalizedEmail: email || "<vide>",
+          supabaseUrlConfigured: Boolean(process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL),
+          serviceKeyConfigured: Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY),
+        });
+        if (!email || !password) {
+          console.warn("[Auth][Credentials] authorize abandon : email ou mot de passe manquant");
+          return null;
+        }
         const supabase = createAdminSupabaseClient();
         const { data, error } = await supabase.auth.signInWithPassword({ email, password });
         if (error || !data?.user) {
-          console.error("[Auth][Credentials] authorize", error?.message ?? "utilisateur introuvable");
-          if (error?.message?.toLowerCase().includes("not confirmed")) {
-            throw new Error("Email non confirmé.");
+          console.error("[Auth][Credentials] authorize erreur Supabase :", {
+            email,
+            name: error?.name ?? null,
+            code: error?.code ?? null,
+            status: error?.status ?? null,
+            message: error?.message ?? "utilisateur introuvable",
+          });
+          if (
+            error?.code === "email_not_confirmed" ||
+            error?.message?.toLowerCase().includes("not confirmed")
+          ) {
+            throw new Error("Email non confirmé. Veuillez d'abord confirmer votre adresse email.");
+          }
+          if (
+            error?.code === "invalid_credentials" ||
+            error?.message?.toLowerCase().includes("invalid login credentials")
+          ) {
+            console.error("[Auth][Credentials] invalid_credentials : vérifier l'existence de l'utilisateur dans Supabase Auth et la présence d'un mot de passe.", {
+              email,
+            });
           }
           return null;
         }
         const user = data.user;
-        console.log("[Auth][Credentials] authorize ok", user.email ?? email);
+        console.log("[Auth][Credentials] authorize ok :", {
+          id: user.id,
+          email: user.email ?? email,
+          emailConfirmedAt: user.email_confirmed_at ?? null,
+        });
         const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
         const name =
           (typeof meta.full_name === "string" ? meta.full_name : typeof meta.name === "string" ? meta.name : null) ??
