@@ -1,3 +1,9 @@
+// @ts-expect-error -- ws n'embarque pas de déclarations TypeScript sans @types/ws
+import ws from "ws";
+if (typeof global.WebSocket === "undefined") {
+  global.WebSocket = ws;
+}
+
 import { getServerSession } from "next-auth";
 import type { NextAuthOptions } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
@@ -108,7 +114,7 @@ export const authOptions: NextAuthOptions = {
             error?.code === "email_not_confirmed" ||
             error?.message?.toLowerCase().includes("not confirmed")
           ) {
-            throw new Error("Email non confirmé. Veuillez d'abord confirmer votre adresse email.");
+            throw new Error("Veuillez confirmer votre adresse email avant de vous connecter.");
           }
           if (
             error?.code === "invalid_credentials" ||
@@ -117,6 +123,7 @@ export const authOptions: NextAuthOptions = {
             console.error("[Auth][Credentials] invalid_credentials : vérifier l'existence de l'utilisateur dans Supabase Auth et la présence d'un mot de passe.", {
               email,
             });
+            throw new Error("Email ou mot de passe incorrect.");
           }
           return null;
         }
