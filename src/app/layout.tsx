@@ -16,6 +16,7 @@ import WASupport from "@/components/WASupport";
 import GoogleMerchantWidget from "@/components/GoogleMerchantWidget";
 import WAPopover from "@/components/WAPopover";
 import MobileWACTA from "@/components/MobileWACTA";
+import TawkWidget from "@/components/TawkWidget";
 import Image from "next/image";
 import { CONTACT, IMAGES, SOCIAL_LINKS } from "@/lib/services";
 
@@ -330,6 +331,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         </ToastProvider>
         </Providers>
         {VERCEL_ANALYTICS ? <Analytics /> : null}
+        <TawkWidget />
       </body>
     </html>
   );
