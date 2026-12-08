@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import { useSession } from "next-auth/react";
 import Image from "next/image";
 import { track } from "@vercel/analytics";
 import { motion } from "framer-motion";
@@ -16,6 +17,7 @@ import FAQ from "@/components/FAQ";
 import StepGuide from "@/components/StepGuide";
 import { Field } from "@/components/FormField";
 import { makeId } from "@/lib/uid";
+import OrderSuccessModal from "@/components/checkout/OrderSuccessModal";
 
 // FAQ en français pour le JSON-LD SEO
 const FAQ_FR = [
@@ -35,12 +37,16 @@ type CouponType = keyof typeof COUPON_RATES;
 
 export default function CouponsPage() {
   useEffect(() => { track("service_view", { service: "coupons" }); }, []);
+  const { data: session } = useSession();
+  const sessionUserId = (session?.user as { id?: string } | undefined)?.id?.trim() || null;
   const { addItem } = useCart();
   const { addEntry } = useHistory();
   const { showToast } = useToast();
   const { t, lang } = useLanguage();
 
   const orderIdRef = useRef("");
+  const [showModal, setShowModal] = useState(false);
+  const [submittedOrderId, setSubmittedOrderId] = useState<string | null>(null);
   const [type, setType]         = useState<CouponType>("pcs");
   const [amount, setAmount]     = useState("");
   const [code, setCode]         = useState("");
@@ -113,13 +119,17 @@ export default function CouponsPage() {
   function sendNotification() {
     const op = MOMO_OPERATORS.find(o => o.id === momoOp)?.name ?? momoOp;
     const typeName = type === "pcs" ? "PCS Mastercard" : "Transcash";
+    const id = `coupon-${type}-${Date.now()}`;
+    orderIdRef.current = id;
+    setSubmittedOrderId(id);
     fetch("/api/notify-order", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        orderId: (() => { const id = `coupon-${type}-${Date.now()}`; orderIdRef.current = id; return id; })(),
+        orderId: id,
+        userId: sessionUserId,
         clientName: name,
-        clientEmail: email,
+        clientEmail: email.toLowerCase().trim(),
         clientPhone: `${dialCode}${phone}`,
         paymentMethod: op,
         items: [{
@@ -348,6 +358,7 @@ export default function CouponsPage() {
         </button>
         <WAPopover
           onBeforeOpen={() => { const ok = validate(); if (!ok) { showToast(t("err.fix"), "error"); return false; } sendNotification(); return true; }}
+          onAfterSend={() => setShowModal(true)}
           getMsg={buildMsgPlain}
           prefillPrenom={name}
           className="w-full py-3 rounded-full font-black text-white text-sm flex items-center justify-center gap-2 transition-[opacity,transform] duration-150 ease-out hover:opacity-85 active:scale-[0.96]"
@@ -373,6 +384,11 @@ export default function CouponsPage() {
       <FAQ items={PAGE_FAQ} />
       <script type="application/ld+json" suppressHydrationWarning dangerouslySetInnerHTML={{ __html: JSON.stringify(PAGE_FAQ_SCHEMA) }} />
       <RelatedServices current="coupons" />
+      <OrderSuccessModal
+        open={showModal}
+        orderId={submittedOrderId}
+        onClose={() => setShowModal(false)}
+      />
     </div>
   );
 }

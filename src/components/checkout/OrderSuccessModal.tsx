@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import Link from "next/link";
-import { ArrowRight, PackageCheck, ShoppingBag, User, X } from "lucide-react";
+import { ArrowRight, LayoutGrid, PackageCheck, ShoppingCart, Sparkles, X } from "lucide-react";
 
 interface OrderSuccessModalProps {
   open: boolean;
@@ -118,22 +118,36 @@ export default function OrderSuccessModal({ open, orderId, onClose }: OrderSucce
               boxShadow: "0 0 0 1px rgba(201, 168, 76, 0.3)",
             }}
           >
-            <ShoppingBag className="h-4 w-4 text-[#C9A84C]" />
-            <span>Continuer mes achats</span>
+            <LayoutGrid className="h-4 w-4 text-[#C9A84C]" />
+            <span>Voir mes services</span>
           </Link>
 
-          <Link
-            href="/compte"
-            className="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold transition-[opacity,transform,background-color] duration-150 ease-out hover:bg-white/[0.06] active:scale-[0.96]"
-            style={{
-              background: "rgba(255, 255, 255, 0.02)",
-              boxShadow: "0 0 0 1px rgba(255, 255, 255, 0.14)",
-              color: "#C9A84C",
-            }}
-          >
-            <User className="h-4 w-4" />
-            <span>Mon Profil</span>
-          </Link>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Link
+              href="/cart"
+              className="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-bold text-white transition-[opacity,transform,background-color] duration-150 ease-out hover:bg-white/[0.06] active:scale-[0.96]"
+              style={{
+                background: "rgba(255, 255, 255, 0.03)",
+                boxShadow: "0 0 0 1px rgba(255, 255, 255, 0.14)",
+              }}
+            >
+              <ShoppingCart className="h-4 w-4 text-[#C9A84C]" />
+              <span>Aller au panier</span>
+            </Link>
+
+            <Link
+              href="/promo"
+              className="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-bold transition-[opacity,transform,background-color] duration-150 ease-out hover:bg-white/[0.06] active:scale-[0.96]"
+              style={{
+                background: "rgba(201, 168, 76, 0.08)",
+                boxShadow: "0 0 0 1px rgba(201, 168, 76, 0.35)",
+                color: "#C9A84C",
+              }}
+            >
+              <Sparkles className="h-4 w-4" />
+              <span>Voir les promos</span>
+            </Link>
+          </div>
         </div>
       </div>
     </div>

@@ -10,10 +10,14 @@ export async function POST(req: Request) {
     const body = await req.json();
     const name = String(body?.name ?? "").trim();
     const email = String(body?.email ?? "").trim().toLowerCase();
+    const phone = String(body?.phone ?? "").trim();
     const password = String(body?.password ?? "");
 
     if (!name || !email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return NextResponse.json({ error: "Champs requis invalides." }, { status: 400 });
+    }
+    if (!phone || phone.replace(/\D/g, "").length < 6) {
+      return NextResponse.json({ error: "Numéro de téléphone / WhatsApp invalide." }, { status: 400 });
     }
     if (password.length < 8) {
       return NextResponse.json({ error: "Le mot de passe doit contenir au moins 8 caractères." }, { status: 400 });
@@ -43,7 +47,7 @@ export async function POST(req: Request) {
       email,
       password,
       options: {
-        data: { full_name: name },
+        data: { full_name: name, phone },
         emailRedirectTo,
       },
     });

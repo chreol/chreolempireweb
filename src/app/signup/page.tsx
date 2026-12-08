@@ -11,6 +11,7 @@ export default function SignUpPage() {
   const router = useRouter();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
@@ -26,7 +27,7 @@ export default function SignUpPage() {
     const res = await fetch("/api/auth/register", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: name.trim(), email: normalizedEmail, password }),
+      body: JSON.stringify({ name: name.trim(), email: normalizedEmail, phone: phone.trim(), password }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -91,6 +92,17 @@ export default function SignUpPage() {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               required
+              className="w-full px-4 py-3 rounded-xl text-sm text-white outline-none mb-3"
+              style={{ background: "var(--bg-elevated)", border: "1px solid var(--border)" }}
+            />
+            <label className="block text-xs font-bold mb-1.5" style={{ color: "var(--text-secondary)" }}>Numéro de Téléphone / WhatsApp</label>
+            <input
+              type="tel"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="+237 6XX XX XX XX"
+              required
+              autoComplete="tel"
               className="w-full px-4 py-3 rounded-xl text-sm text-white outline-none mb-3"
               style={{ background: "var(--bg-elevated)", border: "1px solid var(--border)" }}
             />

@@ -10,6 +10,7 @@ interface WAPopoverProps {
   prefillPrenom?: string;
   getMsg?: () => string;
   onBeforeOpen?: () => boolean;
+  onAfterSend?: () => void;
   title?: string;
   className?: string;
   style?: React.CSSProperties;
@@ -25,6 +26,7 @@ export default function WAPopover({
   prefillPrenom,
   getMsg,
   onBeforeOpen,
+  onAfterSend,
   title = "Commander via WhatsApp",
   className,
   style,
@@ -61,6 +63,7 @@ export default function WAPopover({
     setOpen(false);
     setPrenom(prefillPrenom ?? "");
     setRequete(prefill ?? "");
+    onAfterSend?.();
   }
 
   function handleClose() {
