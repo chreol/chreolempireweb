@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { useSession } from "next-auth/react";
 import Image from "next/image";
 import { track } from "@vercel/analytics";
 import { useCart } from "@/contexts/CartContext";
@@ -19,6 +20,7 @@ import PayInstruction from "@/components/PayInstruction";
 import { cartUnitPrice } from "@/config/promoConfig";
 import { trackGa } from "@/lib/ga";
 import GoogleReviewsOptIn from "@/components/GoogleReviewsOptIn";
+import OrderSuccessModal from "@/components/checkout/OrderSuccessModal";
 
 const OPERATORS = [
   {
@@ -97,6 +99,8 @@ const OPERATORS = [
 type OpId = "orange" | "mtn" | "iwopay" | "gimac" | "paypal" | "crypto";
 
 export default function CartPage() {
+  const { data: session } = useSession();
+  const sessionUserId = (session?.user as { id?: string } | undefined)?.id?.trim() || null;
   const { items, total, removeItem, adjustQty, clearCart } = useCart();
   const { t } = useLanguage();
   const [name, setName]             = useState("");
@@ -106,6 +110,7 @@ export default function CartPage() {
   const phone = composePhone(dial, localPhone) ?? "";
   const [loading, setLoading]       = useState(false);
   const [done, setDone]             = useState<string | null>(null);
+  const [showSuccessModal, setShowSuccessModal] = useState(false);
   const [referral, setReferral]     = useState("");
   const [emailError, setEmailError] = useState("");
   const [phoneError, setPhoneError] = useState("");
@@ -298,8 +303,15 @@ export default function CartPage() {
       }
     }
 
+    const normalizedEmail = email.toLowerCase().trim();
+    const validSessionUserId =
+      sessionUserId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sessionUserId)
+        ? sessionUserId
+        : null;
+
     void supabase.from("orders").insert({
       id: orderId,
+      ...(validSessionUserId ? { user_id: validSessionUserId } : {}),
       type: "achat",
       summary,
       total: payTotal,
@@ -309,10 +321,11 @@ export default function CartPage() {
       status: "pending",
       payment_status: "whatsapp",
       client_name: name || "Client web",
-      client_email: email,
+      client_email: normalizedEmail,
       client_phone: clientPhone,
       client_city: "Douala",
       details: {
+        userId: validSessionUserId ?? sessionUserId,
         payment_proof_url: proofUrl || null,
         items: priced,
       },
@@ -326,8 +339,9 @@ export default function CartPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           orderId,
+          userId: validSessionUserId ?? sessionUserId,
           clientName: name || "Client",
-          clientEmail: email,
+          clientEmail: normalizedEmail,
           clientPhone,
           paymentMethod: opLabel,
           sourceUrl: `${window.location.origin}/cart`,
@@ -366,6 +380,7 @@ export default function CartPage() {
     });
     clearCart();
     setDone(orderId);
+    setShowSuccessModal(true);
     setLoading(false);
   }
 
@@ -417,6 +432,11 @@ export default function CartPage() {
           {t("cart.continue")}
         </Link>
         <GoogleReviewsOptIn orderId={done} email={email} deliveryCountry="CM" />
+        <OrderSuccessModal
+          open={showSuccessModal}
+          orderId={done}
+          onClose={() => setShowSuccessModal(false)}
+        />
       </div>
     );
   }

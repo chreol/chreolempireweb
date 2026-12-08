@@ -1119,12 +1119,17 @@ async function saveOrderToSupabase(p: NotifyPayload): Promise<boolean> {
 
   const summary = p.items.map(i => `${i.name} ×${i.qty}`).join(", ");
   const service = p.sourceUrl?.split("/").filter(Boolean).pop() ?? "whatsapp";
+  const normalizedEmail = p.clientEmail.toLowerCase().trim();
+  const validUserId = typeof p.userId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(p.userId.trim())
+    ? p.userId.trim()
+    : null;
 
   const paymentDetails = paymentDetailsFor(p.collectionOperator || p.paymentMethod, p);
   try {
-    console.log("[notify-order] Sauvegarde commande Supabase...", { orderId: p.orderId, total: p.total });
+    console.log("[notify-order] Sauvegarde commande Supabase...", { orderId: p.orderId, total: p.total, userId: validUserId, clientEmail: normalizedEmail });
     const ok = await insertOrderWithMargin(url, key, {
       id:             p.orderId,
+      ...(validUserId ? { user_id: validUserId } : {}),
       type:           "achat",
       summary,
       total:          p.total,
@@ -1132,7 +1137,7 @@ async function saveOrderToSupabase(p: NotifyPayload): Promise<boolean> {
       proof_url:      p.paymentProofUrl || null,
       item_count:     p.items.length,
       client_name:    p.clientName,
-      client_email:   p.clientEmail,
+      client_email:   normalizedEmail,
       client_phone:   p.clientPhone,
       client_city:    "Douala",
       status:         "pending",
@@ -1154,7 +1159,7 @@ async function saveOrderToSupabase(p: NotifyPayload): Promise<boolean> {
         cryptoNetwork: p.cryptoNetwork ?? null,
         paypalEmail: CONTACT.paypalEmail,
         payoutTarget: p.payoutTarget ?? null,
-        userId: p.userId ?? null,
+        userId: validUserId ?? p.userId ?? null,
         payment_code: paymentMethodCode(p.collectionOperator || p.paymentMethod),
         payment_label: p.paymentMethod,
         payment_details: paymentDetails,
@@ -1209,6 +1214,7 @@ export async function POST(request: Request): Promise<Response> {
   }
   p = pricedTotal({
     ...p,
+    clientEmail: p.clientEmail.toLowerCase().trim(),
     clientPhone,
     paymentMethod: p.paymentMethod.trim(),
     sourceUrl: publicSourceUrl(p.sourceUrl),

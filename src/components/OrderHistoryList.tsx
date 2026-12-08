@@ -37,24 +37,27 @@ export function useClientOrders() {
   const [orders, setOrders] = useState<OrderCard[]>([]);
   const [loading, setLoading] = useState(true);
   const sessionUser = session?.user as { id?: string; email?: string | null } | null | undefined;
-  const sessionUserId = sessionUser?.id ?? "";
-  const sessionEmail = sessionUser?.email?.trim().toLowerCase() ?? "";
+  const sessionUserId = sessionUser?.id?.trim() ?? "";
+  const sessionEmail = sessionUser?.email?.toLowerCase().trim() ?? "";
 
   useEffect(() => {
     if (status === "loading") return;
-    const email = sessionEmail || loadClientInfo()?.email?.trim().toLowerCase() || "";
+    const email = sessionEmail || loadClientInfo()?.email?.toLowerCase().trim() || "";
     if (!sessionUserId && !sessionEmail) {
       setOrders([]);
       setLoading(false);
       return;
     }
-    if (!email) {
+    if (!sessionUserId && !email) {
       setOrders([]);
       setLoading(false);
       return;
     }
     let cancelled = false;
-    fetch(`/api/orders?email=${encodeURIComponent(email)}${sessionUserId ? `&userId=${encodeURIComponent(sessionUserId)}` : ""}`)
+    const params = new URLSearchParams();
+    if (email) params.set("email", email);
+    if (sessionUserId) params.set("userId", sessionUserId);
+    fetch(`/api/orders?${params.toString()}`, { cache: "no-store" })
       .then((response) => (response.ok ? response.json() : []))
       .then((rows: unknown[]) => {
         if (cancelled) return;

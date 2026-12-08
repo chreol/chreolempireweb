@@ -29,23 +29,27 @@ export default function HistoriquePage() {
   const { data: session, status } = useSession();
   const [dbOrders, setDbOrders] = useState<HistoryEntry[]>([]);
   const sessionUser = session?.user as { id?: string; email?: string | null } | null | undefined;
-  const sessionUserId = sessionUser?.id ?? null;
-  const sessionEmail = sessionUser?.email?.trim().toLowerCase() ?? "";
+  const sessionUserId = sessionUser?.id?.trim() ?? null;
+  const sessionEmail = sessionUser?.email?.toLowerCase().trim() ?? "";
   const isAuthed = status === "authenticated";
 
   // Historique des commandes : lecture depuis la base (Supabase).
   // - Utilisateur connecté : commandes par userId OU par email de session.
   // - Invité (sans session) : historique vide (message "connectez-vous").
   useEffect(() => {
-    const email = sessionEmail || loadClientInfo()?.email?.trim().toLowerCase() || "";
+    if (status === "loading") return;
+    const email = sessionEmail || loadClientInfo()?.email?.toLowerCase().trim() || "";
     const userId = sessionUserId || undefined;
     if (!sessionUserId && !sessionEmail) {
       setDbOrders([]);
       return;
     }
-    if (!email) { setDbOrders([]); return; }
+    if (!userId && !email) { setDbOrders([]); return; }
     let cancelled = false;
-    fetch(`/api/orders?email=${encodeURIComponent(email)}${userId ? `&userId=${encodeURIComponent(userId)}` : ""}`)
+    const params = new URLSearchParams();
+    if (email) params.set("email", email);
+    if (userId) params.set("userId", userId);
+    fetch(`/api/orders?${params.toString()}`, { cache: "no-store" })
       .then(r => (r.ok ? r.json() : []))
       .then((rows: unknown[]) => {
         if (cancelled) return;

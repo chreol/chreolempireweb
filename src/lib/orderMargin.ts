@@ -108,6 +108,15 @@ export async function insertOrderWithMargin(url: string, key: string, row: Row, 
   const endpoint = `${url}/rest/v1/orders`;
 
   let response = await fetch(endpoint, { method: "POST", headers: headers(key), body: JSON.stringify(payload) });
+  if (response.status === 400 && "user_id" in payload) {
+    const errText = await response.clone().text().catch(() => "");
+    if (errText.includes("user_id")) {
+      console.warn("[orders] fallback insert sans user_id :", errText);
+      const rest = { ...payload };
+      delete (rest as { user_id?: unknown }).user_id;
+      response = await fetch(endpoint, { method: "POST", headers: headers(key), body: JSON.stringify(rest) });
+    }
+  }
   if (response.status === 409 && row.id) {
     response = await fetch(`${endpoint}?id=eq.${encodeURIComponent(String(row.id))}`, {
       method: "PATCH",
@@ -116,6 +125,8 @@ export async function insertOrderWithMargin(url: string, key: string, row: Row, 
         total: row.total,
         payment_method: row.payment_method,
         proof_url: row.proof_url ?? null,
+        ...(row.user_id ? { user_id: row.user_id } : {}),
+        ...(row.client_email ? { client_email: row.client_email } : {}),
         cost: margin.cost,
         profit: margin.profit,
         payout: margin.payout,

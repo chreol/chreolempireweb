@@ -2,6 +2,7 @@
 
 import { useSearchParams, useRouter } from "next/navigation";
 import { useState, Suspense, useRef, useEffect } from "react";
+import { useSession } from "next-auth/react";
 import Image from "next/image";
 import Link from "next/link";
 import { CONTACT, IMAGES, ORANGE_MONEY_COMMERCE, MTN_MONEY, collectionFee, collectionFeeLabel, isAltPay, manualProofRequired } from "@/lib/services";
@@ -15,6 +16,7 @@ import PhoneFields from "@/components/PhoneFields";
 import IwopayDebitForm from "@/components/IwopayDebitForm";
 import PayInstruction from "@/components/PayInstruction";
 import { trackGa } from "@/lib/ga";
+import OrderSuccessModal from "@/components/checkout/OrderSuccessModal";
 
 const PRODUCT_IMAGE: Record<string, string> = {
   psn:          IMAGES.psn,
@@ -107,6 +109,8 @@ const OPERATORS = [
 ];
 
 function CheckoutInner() {
+  const { data: session } = useSession();
+  const sessionUserId = (session?.user as { id?: string } | undefined)?.id?.trim() || null;
   const params = useSearchParams();
   const router = useRouter();
   const { t } = useLanguage();
@@ -130,6 +134,7 @@ function CheckoutInner() {
   const [proofFile, setProofFile]   = useState<File | null>(null);
   const [proofError, setProofError] = useState("");
   const [proofBusy, setProofBusy]   = useState(false);
+  const [successModalOpen, setSuccessModalOpen] = useState(false);
   const opConfig = OPERATORS.find(o => o.id === selectedOp);
   const notifiedRef = useRef(false);
 
@@ -151,13 +156,15 @@ function CheckoutInner() {
 
   function sendNotification(opLabel: string, amount: number, fee: number, clientPhone: string) {
     const due = amount + fee;
+    const normalizedEmail = email.toLowerCase().trim();
     fetch("/api/notify-order", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         orderId: orderId,
-        clientName: email.split("@")[0],
-        clientEmail: email,
+        userId: sessionUserId,
+        clientName: normalizedEmail.split("@")[0],
+        clientEmail: normalizedEmail,
         clientPhone,
         paymentMethod: opLabel,
         items: [{ name: label, qty: 1, price: amount, amount: `${amount.toLocaleString("fr-FR")} FCFA${fee > 0 ? ` (dont ${fee.toLocaleString("fr-FR")} FCFA de frais)` : ""}` }],
@@ -172,6 +179,8 @@ function CheckoutInner() {
   async function submitManualPayment() {
     if (!opConfig || !manualProofRequired(opConfig.id)) {
       window.open(`https://wa.me/${CONTACT.whatsapp}?text=${buildWAMsg()}`, "_blank", "noopener,noreferrer");
+      setProcedureOpen(false);
+      setSuccessModalOpen(true);
       return;
     }
     if (!proofFile) {
@@ -183,6 +192,8 @@ function CheckoutInner() {
     try {
       await uploadPaymentProof(orderId, proofFile);
       window.open(`https://wa.me/${CONTACT.whatsapp}?text=${buildWAMsg()}`, "_blank", "noopener,noreferrer");
+      setProcedureOpen(false);
+      setSuccessModalOpen(true);
     } catch (error) {
       setProofError(error instanceof Error ? error.message : PROOF_REQUIRED_MESSAGE);
     }
@@ -488,6 +499,12 @@ function CheckoutInner() {
           <span key={b} className="text-xs" style={{ color: "var(--text-muted)" }}>{b}</span>
         ))}
       </div>
+
+      <OrderSuccessModal
+        open={successModalOpen}
+        orderId={orderId}
+        onClose={() => setSuccessModalOpen(false)}
+      />
     </div>
   );
 }
