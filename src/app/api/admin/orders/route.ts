@@ -27,6 +27,8 @@ function sbHeaders() {
 export async function GET(req: NextRequest): Promise<Response> {
   if (!(await authOk(req))) return Response.json({ error: "Non autorisé" }, { status: 401 });
 
+  console.log("Service Key loaded:", !!process.env.SUPABASE_SERVICE_ROLE_KEY);
+
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   if (!url) return Response.json({ error: "Supabase non configuré" }, { status: 503 });
 
@@ -39,9 +41,20 @@ export async function GET(req: NextRequest): Promise<Response> {
   if (status && status !== "all") endpoint += `&status=eq.${encodeURIComponent(status)}`;
 
   try {
-    const res  = await fetch(endpoint, { headers: sbHeaders(), cache: "no-store" });
-    const data = await res.json();
+    const res = await fetch(endpoint, { headers: sbHeaders(), cache: "no-store" });
+    const rawBody = await res.text();
 
+    if (!res.ok) {
+      console.log("[admin/orders GET] Réponse brute Supabase (erreur):", {
+        status: res.status,
+        rawBody,
+      });
+      let parsedDetail: unknown = rawBody;
+      try { parsedDetail = JSON.parse(rawBody); } catch { /* raw text */ }
+      return Response.json({ error: "Erreur Supabase — vérifiez SUPABASE_SERVICE_ROLE_KEY", detail: parsedDetail }, { status: 502 });
+    }
+
+    const data = JSON.parse(rawBody);
     console.log("[admin/orders GET]", {
       status: status ?? "all",
       limit,
@@ -49,10 +62,6 @@ export async function GET(req: NextRequest): Promise<Response> {
       count: Array.isArray(data) ? data.length : null,
     });
 
-    if (!res.ok) {
-      console.error("[admin/orders GET] Supabase error:", res.status, data);
-      return Response.json({ error: "Erreur Supabase — vérifiez SUPABASE_SERVICE_ROLE_KEY", detail: data }, { status: 502 });
-    }
     return Response.json(data);
   } catch (err) {
     console.error("[admin/orders GET] Exception:", err);

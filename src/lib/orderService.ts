@@ -45,6 +45,6 @@ export function orderServiceKey(order: { summary?: string; details?: { service?:
   if (blob.includes("uba")) return "uba";
   if (blob.includes("facture") || blob.includes("eneo") || blob.includes("canal") || blob.includes("camwater")) return "factures";
   if (blob.includes("transfert")) return "transfert";
-  if (blob.includes("psn") || blob.includes("itunes") || blob.includes("roblox") || blob.includes("steam") || blob.includes("carte cadeau")) return "cartes-cadeaux";
+  if (blob.includes("psn") || blob.includes("itunes") || blob.includes("roblox") || blob.includes("steam") || blob.includes("pubg") || blob.includes("carte cadeau")) return "cartes-cadeaux";
   return "autre";
 }

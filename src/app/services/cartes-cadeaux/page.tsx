@@ -5,6 +5,7 @@ import Image from "next/image";
 import { track } from "@vercel/analytics";
 import { useCart } from "@/contexts/CartContext";
 import { CONTACT, GIFT_CARDS, IMAGES, giftCardOutOfStock, giftOfferOutOfStock, itunesOffers, paymentQuote } from "@/lib/services";
+import type { CatalogItem } from "@/lib/catalog";
 import USSDOrderFlow, { type PaymentChoice } from "@/components/USSDOrderFlow";
 import PaymentMethodSelector, { resolvePaymentMethod, PAYMENT_LABELS } from "@/components/PaymentMethodSelector";
 import Link from "next/link";
@@ -36,8 +37,18 @@ const TABS = [
   { key: "standard", label: "Standard" },
   { key: "itunes",   label: "iTunes / Google Play" },
   { key: "robux",    label: "Robux" },
+  { key: "pubg",     label: "PUBG UC" },
 ] as const;
 type TabKey = (typeof TABS)[number]["key"];
+
+const PUBG_CARD = {
+  id: "pubg",
+  name: "PUBG Mobile (UC)",
+  image: "",
+  color: "#F59E0B",
+  tier: "pubg" as const,
+  amounts: [] as { label: string; price: number; previousPrice?: number }[],
+};
 
 const REGIONS = [
   { code: "EU", flag: "🇪🇺", label: "Europe" },
@@ -73,6 +84,26 @@ export default function CartesCadeauxPage() {
   const [localPhone, setLocalPhone] = useState("");
   const [phoneError, setPhoneError] = useState("");
   const [payOp, setPayOp] = useState<string | null>(null);
+  const [catalogByService, setCatalogByService] = useState<Record<string, CatalogItem[]>>({});
+  const [loadedServices, setLoadedServices] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    const targetService = cardId ?? (tab === "pubg" ? "pubg" : null);
+    if (!targetService || loadedServices[targetService]) return;
+    let active = true;
+    fetch(`/api/catalog/${encodeURIComponent(targetService)}`, { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : { items: [] }))
+      .then((data) => {
+        if (!active) return;
+        const rows = Array.isArray(data?.items) ? (data.items as CatalogItem[]) : [];
+        setCatalogByService((prev) => ({ ...prev, [targetService]: rows }));
+        setLoadedServices((prev) => ({ ...prev, [targetService]: true }));
+      })
+      .catch(() => {
+        if (active) setLoadedServices((prev) => ({ ...prev, [targetService]: true }));
+      });
+    return () => { active = false; };
+  }, [cardId, tab, loadedServices]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -82,7 +113,14 @@ export default function CartesCadeauxPage() {
     const requestedRegion = params.get("region");
     // eslint-disable-next-line react-hooks/set-state-in-effect -- application des paramètres d'URL au montage
     if (requestedTab && TABS.some(item => item.key === requestedTab)) setTab(requestedTab);
-    if (requestedCard && GIFT_CARDS.some(item => item.id === requestedCard)) setCardId(requestedCard);
+    if (requestedCard === "pubg") {
+      setTab("pubg");
+      setCardId("pubg");
+    } else if (requestedCard && GIFT_CARDS.some(item => item.id === requestedCard)) {
+      setCardId(requestedCard);
+    } else if (requestedTab === "pubg") {
+      setCardId("pubg");
+    }
     if (requestedRegion && REGIONS.some(item => item.code === requestedRegion)) setRegion(requestedRegion);
     if (requestedAmount) setAmountLabel(requestedAmount);
     const saved = loadClientInfo();
@@ -107,24 +145,38 @@ export default function CartesCadeauxPage() {
     { q: tl("gc.faq4.q"), a: tl("gc.faq4.a") },
   ];
 
-  const cards = GIFT_CARDS.filter(c => c.tier === tab);
-  const card = GIFT_CARDS.find(c => c.id === cardId);
+  const cards = tab === "pubg" ? [PUBG_CARD] : GIFT_CARDS.filter(c => c.tier === tab);
+  const card = cardId === "pubg" ? PUBG_CARD : GIFT_CARDS.find(c => c.id === cardId);
   const usAmounts = (card as { usAmounts?: { label: string; price: number; previousPrice?: number }[] } | undefined)?.usAmounts;
+  const dbAmounts = card
+    ? (catalogByService[card.id] ?? [])
+        .map((item) => ({ label: item.label, price: Number(item.price) }))
+    : [];
+  const pubgLoaded = Boolean(loadedServices.pubg);
   const limitedOffers = card?.id === "itunes" ? itunesOffers(region) : null;
   const displayAmounts: { label: string; price: number; previousPrice?: number }[] = card
-    ? (limitedOffers
-      ? limitedOffers.map((offer) => ({ label: offer.label, price: offer.price }))
-      : (region === "US" && usAmounts ? usAmounts : card.amounts))
+    ? (card.id === "pubg"
+      ? dbAmounts
+      : (dbAmounts.length > 0
+        ? dbAmounts
+        : (limitedOffers
+          ? limitedOffers.map((offer) => ({ label: offer.label, price: offer.price }))
+          : (region === "US" && usAmounts ? usAmounts : card.amounts))))
     : [];
   const amount = displayAmounts.find(a => a.label === amountLabel);
   const customNum = parseFloat(customVal.replace(",", "."));
-  const customPrice = card?.id === "itunes" ? null : (!isNaN(customNum) && customNum > 0 ? Math.round(customNum * CUSTOM_RATE) : null);
+  const customPrice = card?.id === "itunes" || card?.id === "pubg" ? null : (!isNaN(customNum) && customNum > 0 ? Math.round(customNum * CUSTOM_RATE) : null);
   const outOfStock = Boolean(card && giftCardOutOfStock(card.id, region));
   const canAdd = card && !outOfStock && !giftOfferOutOfStock(card.id, region, customPrice ? null : amountLabel) && (amount || customPrice);
   const staffWhatsapp = `https://wa.me/${CONTACT.whatsapp.replace(/\D/g, "")}?text=${encodeURIComponent("Bonjour, la carte iTunes est en rupture. Je souhaite être contacté par le staff.")}`;
 
   function handleTabChange(t: TabKey) {
-    setTab(t); setCardId(null); setAmountLabel(null); setCustomVal(""); setEmail(""); setEmailError("");
+    setTab(t);
+    setCardId(t === "pubg" ? "pubg" : null);
+    setAmountLabel(null);
+    setCustomVal("");
+    setEmail("");
+    setEmailError("");
   }
 
   function validateContact() {
@@ -260,7 +312,16 @@ export default function CartesCadeauxPage() {
                 }}
               >
                 <div className="relative h-20 w-full">
-                  <Image src={c.image} alt={c.name} fill style={{ objectFit: "cover" }} unoptimized className="outline outline-1 -outline-offset-1 outline-white/10" />
+                  {c.image ? (
+                    <Image src={c.image} alt={c.name} fill style={{ objectFit: "cover" }} unoptimized className="outline outline-1 -outline-offset-1 outline-white/10" />
+                  ) : (
+                    <div
+                      className="flex h-full w-full items-center justify-center text-sm font-black tracking-wide text-white"
+                      style={{ background: `linear-gradient(135deg, ${c.color}33, #111111)` }}
+                    >
+                      🎮 PUBG UC
+                    </div>
+                  )}
                   <div className="absolute inset-0" style={{ background: cardId === c.id ? `${c.color}33` : "rgba(0,0,0,0.3)" }} />
                   {c.id === "itunes" && (
                     <span className="absolute left-1.5 top-1.5 rounded-full bg-black/80 px-2 py-0.5 text-[10px] font-black text-white">
@@ -322,32 +383,42 @@ export default function CartesCadeauxPage() {
           {card && !outOfStock && (
             <div>
               <p className="text-xs font-bold uppercase tracking-widest mb-2" style={{ color: "var(--text-muted)" }}>{tl("gc.amount")}</p>
-              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
-                {displayAmounts.map((a) => (
-                  <button
-                    key={a.label}
-                    onClick={() => { setAmountLabel(a.label); setCustomVal(""); }}
-                    className="py-2 px-1 rounded-xl text-center transition-all"
-                    style={{
-                      background: amountLabel === a.label ? "var(--gold)" : "var(--bg-card)",
-                      border: `1px solid ${amountLabel === a.label ? "var(--gold)" : "var(--border)"}`,
-                    }}
-                  >
-                    <p className="text-xs font-black" style={{ color: amountLabel === a.label ? "#0A0A0A" : "white" }}>{a.label}</p>
-                    {"previousPrice" in a && typeof a.previousPrice === "number" && a.previousPrice !== a.price && (
-                      <p className="text-[9px] mt-0.5 line-through" style={{ color: amountLabel === a.label ? "#0A0A0A99" : "var(--text-muted)" }}>
-                        {a.previousPrice.toLocaleString("fr-FR")} F
+              {card.id === "pubg" && !pubgLoaded ? (
+                <p className="rounded-xl p-4 text-xs" style={{ background: "var(--bg-card)", color: "var(--text-secondary)", border: "1px solid var(--border)" }}>
+                  Chargement des offres PUBG UC depuis le serveur Contabo…
+                </p>
+              ) : displayAmounts.length === 0 ? (
+                <div className="rounded-xl p-4 text-xs" style={{ background: "var(--bg-card)", color: "var(--text-secondary)", border: "1px solid var(--border)" }}>
+                  Aucune offre disponible pour le moment.
+                </div>
+              ) : (
+                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                  {displayAmounts.map((a) => (
+                    <button
+                      key={a.label}
+                      onClick={() => { setAmountLabel(a.label); setCustomVal(""); }}
+                      className="py-2 px-1 rounded-xl text-center transition-all"
+                      style={{
+                        background: amountLabel === a.label ? "var(--gold)" : "var(--bg-card)",
+                        border: `1px solid ${amountLabel === a.label ? "var(--gold)" : "var(--border)"}`,
+                      }}
+                    >
+                      <p className="text-xs font-black" style={{ color: amountLabel === a.label ? "#0A0A0A" : "white" }}>{a.label}</p>
+                      {"previousPrice" in a && typeof a.previousPrice === "number" && a.previousPrice !== a.price && (
+                        <p className="text-[9px] mt-0.5 line-through" style={{ color: amountLabel === a.label ? "#0A0A0A99" : "var(--text-muted)" }}>
+                          {a.previousPrice.toLocaleString("fr-FR")} F
+                        </p>
+                      )}
+                      <p className="text-[10px] font-black" style={{ color: amountLabel === a.label ? "#0A0A0A" : "#25D366" }}>
+                        🚀 {a.price.toLocaleString("fr-FR")} F
                       </p>
-                    )}
-                    <p className="text-[10px] font-black" style={{ color: amountLabel === a.label ? "#0A0A0A" : "#25D366" }}>
-                      🚀 {a.price.toLocaleString("fr-FR")} F
-                    </p>
-                  </button>
-                ))}
-              </div>
+                    </button>
+                  ))}
+                </div>
+              )}
 
-              {/* Custom amount (not for Robux) */}
-              {tab !== "robux" && card?.id !== "itunes" && (
+              {/* Custom amount (not for Robux, iTunes or PUBG) */}
+              {tab !== "robux" && tab !== "pubg" && card?.id !== "itunes" && (
                 <div className="mt-3">
                   <p className="text-xs font-semibold mb-1" style={{ color: "var(--text-muted)" }}>{tl("gc.custom")}</p>
                   <div className="flex items-center gap-2">

@@ -20,6 +20,7 @@ const GROUPS: NavGroup[] = [
   {
     label: "Boutique",
     items: [
+      { href: "/admin/catalogue", key: "catalogue", label: "Catalogue" },
       { href: "/admin/stock", key: "stock", label: "Stock codes" },
       { href: "/admin?section=offers", key: "offers", label: "Offres" },
       { href: "/admin?section=promo", key: "promo", label: "Codes promo" },
@@ -58,10 +59,11 @@ export default function AdminShell({
   function active(key: string) {
     if (key === "users") return pathname.startsWith("/admin/users");
     if (key === "clients") return pathname.startsWith("/admin/clients");
+    if (key === "catalogue") return pathname.startsWith("/admin/catalogue");
     if (key === "stock") return pathname.startsWith("/admin/stock");
     if (key === "finances") return pathname.startsWith("/admin/finances");
     if (key === "rentabilite") return pathname.startsWith("/admin/rentabilite");
-    if (pathname.startsWith("/admin/users") || pathname.startsWith("/admin/clients") || pathname.startsWith("/admin/stock") || pathname.startsWith("/admin/finances") || pathname.startsWith("/admin/rentabilite")) return false;
+    if (pathname.startsWith("/admin/users") || pathname.startsWith("/admin/clients") || pathname.startsWith("/admin/catalogue") || pathname.startsWith("/admin/stock") || pathname.startsWith("/admin/finances") || pathname.startsWith("/admin/rentabilite")) return false;
     if (key === "orders") return !section || section === "orders";
     return section === key;
   }
