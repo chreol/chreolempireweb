@@ -51,6 +51,28 @@ export default function OrderDetailsModal({
   const details = useMemo(() => asRecord(order.details), [order.details]);
   const items = Array.isArray(details.items) ? details.items : [];
   const sourceUrl = typeof details.sourceUrl === "string" ? details.sourceUrl : "";
+
+  // Montant exact déposé par le client (service + frais opérateur).
+  // Nouvelles commandes : details.depositAmount. Anciennes : total enregistré.
+  const depositAmount = (() => {
+    const stored = Number(details.depositAmount);
+    if (Number.isFinite(stored) && stored > 0) return stored;
+    return Number(order.total || 0);
+  })();
+  const operatorFeeInfo = (() => {
+    const fee = Number(details.operatorFee);
+    if (Number.isFinite(fee) && fee > 0) {
+      const label = typeof details.operatorFeeLabel === "string" && details.operatorFeeLabel ? details.operatorFeeLabel : "frais opérateur";
+      return { fee, label };
+    }
+    // Commandes antérieures : la commission stockée était déjà le frais opérateur.
+    const commission = Number(details.commission);
+    const label = typeof details.commissionLabel === "string" ? details.commissionLabel : "";
+    if (Number.isFinite(commission) && commission > 0 && /retrait|orange money/i.test(label)) {
+      return { fee: commission, label };
+    }
+    return null;
+  })();
   const storedCost = order.cost ?? details.cost;
   const [cost, setCost] = useState(storedCost === undefined || storedCost === null ? "" : String(storedCost));
   const [note, setNote] = useState(typeof details.internalNote === "string" ? details.internalNote : "");
@@ -124,7 +146,7 @@ export default function OrderDetailsModal({
         notify(typeof data?.error === "string" ? data.error : "Coût non enregistré.", false);
         return;
       }
-      const profit = Math.round((Number(order.total || 0) - value) * 100) / 100;
+      const profit = Math.round((depositAmount - value) * 100) / 100;
       const nextDetails = { ...details, cost: value, profit };
       onUpdated({ ...order, cost: value, profit, details: nextDetails });
       notify("Coût réel enregistré. Le bénéfice a été recalculé.", true);
@@ -207,6 +229,17 @@ export default function OrderDetailsModal({
   return (
     <>
     <Modal title={`Commande #${order.id.slice(-8).toUpperCase()}`} onClose={onClose}>
+      <div className="mb-3 rounded-xl px-4 py-3" style={{ background: "rgba(197,154,74,0.12)", border: "1px solid var(--gold)" }}>
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-xs font-bold uppercase tracking-wider" style={{ color: "var(--text-secondary)" }}>Montant à encaisser (Frais inclus)</span>
+          <span className="text-lg font-black tabular-nums" style={{ color: "var(--gold)" }}>{depositAmount.toLocaleString("fr-FR")} FCFA</span>
+        </div>
+        {operatorFeeInfo && (
+          <p className="mt-1 text-[11px] tabular-nums" style={{ color: "var(--text-muted)" }}>
+            Dont {operatorFeeInfo.label} : {operatorFeeInfo.fee.toLocaleString("fr-FR")} FCFA
+          </p>
+        )}
+      </div>
       <dl className="flex flex-col gap-2 text-sm">
         {[
           ["ID", order.id],
@@ -315,7 +348,7 @@ export default function OrderDetailsModal({
       </label>
       <p className="mt-2 text-xs tabular-nums" style={{ color: "var(--text-muted)" }}>
         Bénéfice : {Number.isFinite(Number(cost)) && cost !== ""
-          ? `${(Number(order.total || 0) - Number(cost)).toLocaleString("fr-FR")} FCFA`
+          ? `${(depositAmount - Number(cost)).toLocaleString("fr-FR")} FCFA`
           : "—"}
       </p>
       <button
