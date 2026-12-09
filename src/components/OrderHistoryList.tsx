@@ -3,9 +3,11 @@
 import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import Link from "next/link";
+import { ChevronRight } from "lucide-react";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { loadClientInfo } from "@/lib/clientInfo";
 import { canDownloadInvoice } from "@/lib/companyInfo";
+import ClientOrderDetailsModal, { type ClientOrderView } from "@/components/ClientOrderDetailsModal";
 
 type OrderCard = {
   id: string;
@@ -95,6 +97,7 @@ export function useClientOrders() {
 export default function OrderHistoryList({ embedded = false }: { embedded?: boolean }) {
   const { t } = useLanguage();
   const { orders, loading, authenticated } = useClientOrders();
+  const [selectedOrder, setSelectedOrder] = useState<ClientOrderView | null>(null);
 
   if (loading) {
     return <p className="text-sm text-white/60">Chargement des commandes…</p>;
@@ -113,11 +116,16 @@ export default function OrderHistoryList({ embedded = false }: { embedded?: bool
   }
 
   return (
+    <>
     <div className="flex flex-col gap-3">
       {orders.map((entry) => {
         const style = STATUS_STYLES[entry.status];
         return (
-          <article key={entry.orderId || entry.id} className="rounded-2xl border border-white/10 bg-[#111111] p-4 sm:p-5">
+          <article
+            key={entry.orderId || entry.id}
+            onClick={() => setSelectedOrder(entry)}
+            className="cursor-pointer rounded-2xl border border-white/10 bg-[#111111] p-4 sm:p-5 transition-colors hover:border-white/20"
+          >
             {entry.status === "cancelled" && (
               <p className="mb-3 rounded-xl border border-red-500/30 bg-red-950/40 px-3 py-2 text-xs font-bold text-red-300">
                 Commande annulée — Motif : {entry.cancelReason || "—"}
@@ -128,9 +136,12 @@ export default function OrderHistoryList({ embedded = false }: { embedded?: bool
                 <p className="text-sm font-black text-white">{entry.service}</p>
                 <p className="mt-0.5 truncate text-xs text-white/55">{entry.details}</p>
               </div>
-              <span className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-black" style={{ background: style.bg, border: `1px solid ${style.border}`, color: style.color }}>
-                {style.label}
-              </span>
+              <div className="flex shrink-0 items-center gap-2">
+                <ChevronRight size={16} className="text-white/40" aria-hidden="true" />
+                <span className="rounded-full px-2 py-0.5 text-[10px] font-black" style={{ background: style.bg, border: `1px solid ${style.border}`, color: style.color }}>
+                  {style.label}
+                </span>
+              </div>
             </div>
             <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
               <p className="text-lg font-black tabular-nums text-[var(--gold)]">
@@ -142,6 +153,7 @@ export default function OrderHistoryList({ embedded = false }: { embedded?: bool
                   href={`/api/invoices/${encodeURIComponent(entry.orderId)}`}
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={(event) => event.stopPropagation()}
                   className="inline-flex min-h-11 items-center rounded-full border border-[var(--gold)]/40 px-3 text-xs font-bold text-[var(--gold)]"
                 >
                   Télécharger la facture
@@ -153,5 +165,10 @@ export default function OrderHistoryList({ embedded = false }: { embedded?: bool
         );
       })}
     </div>
+
+    {selectedOrder && (
+      <ClientOrderDetailsModal order={selectedOrder} onClose={() => setSelectedOrder(null)} />
+    )}
+    </>
   );
 }
