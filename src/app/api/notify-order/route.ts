@@ -5,6 +5,7 @@ import { normalizeOrderPhone, toWhatsAppNumber } from "@/lib/cmPhone";
 import { CONTACT, ORANGE_MONEY_COMMERCE, MTN_MONEY, collectionFee, paymentDetailsFor, paymentMethodCode } from "@/lib/services";
 import { authoritativeUnitPrice } from "@/config/promoConfig";
 import { insertOrderWithMargin } from "@/lib/orderMargin";
+import { isPayoutService } from "@/lib/orderService";
 
 /** Base absolue des images utilisées dans les emails (les clients mail n'acceptent pas les chemins relatifs). */
 const EMAIL_ASSET_BASE = "https://shop.chreolempire.com";
@@ -143,6 +144,20 @@ function operatorFeeLabel(operator: "mtn" | "orange"): string {
   return operator === "mtn" ? "frais de retrait MTN (1,5%)" : "frais Orange Money (1%)";
 }
 
+/** Décaissement (payout) : rachat de coupon, vente PayPal, vente crypto… La boutique
+ *  absorbe les frais opérateurs (MTN 1,5 % / Orange 1 %) : le client ne paie pas de frais. */
+function isPayoutOrder(p: NotifyPayload): boolean {
+  const summary = p.items.map((item) => item.name).join(", ");
+  const order: { summary: string; details: { service?: string; sourceUrl?: string; flow?: string | null; is_payout_service?: boolean } | null } = {
+    summary,
+    details: {
+      sourceUrl: p.sourceUrl ?? undefined,
+      flow: p.flow ?? null,
+    },
+  };
+  return isPayoutService(order);
+}
+
 function pricedTotal(p: NotifyPayload): NotifyPayload {
   if (p.flow === "sell") return p;
   const items = p.items.map((item) => ({
@@ -161,6 +176,24 @@ function pricedTotal(p: NotifyPayload): NotifyPayload {
 
   const label = operatorFeeLabel(operator);
   const feeOf = (amount: number) => collectionFee(amount, operator);
+  if (isPayoutOrder(p)) {
+    // Décaissement : la boutique absorbe les frais opérateurs (MTN 1,5 % / Orange 1 %).
+    // Le montant à gérer / décaisser (coupon, vente PayPal, vente crypto…) ne fait
+    // pas l'objet d'une retenue client : le client ne paie donc pas de frais.
+    const amount = Math.max(0, Math.round(posted > 0 ? posted : itemBase));
+    return {
+      ...p,
+      items,
+      total: amount,
+      serviceTotal: amount,
+      operatorFee: 0,
+      operatorFeeLabel: undefined,
+      depositAmount: amount,
+      commission: postedCommission > 0 ? postedCommission : undefined,
+      commissionLabel: postedCommission > 0 ? p.commissionLabel : undefined,
+    };
+  }
+
   const candidates = [itemBase];
   if (postedCommission > 0 && postedCommission !== feeOf(itemBase)) candidates.push(itemBase + postedCommission);
   if (posted > 0) candidates.push(posted);
@@ -1047,8 +1080,8 @@ function buildTelegramMsg(p: NotifyPayload): string {
     `📦 <b>Commande :</b>`,
     itemLines,
     ``,
-    `💰 <b>${p.flow === "sell" ? "À RECEVOIR" : "MONTANT À ENCAISSER"} : ${p.total.toLocaleString("fr-FR")} FCFA</b>`,
-    p.operatorFee ? `💳 Dont ${esc(p.operatorFeeLabel ?? "frais opérateur")} : ${p.operatorFee.toLocaleString("fr-FR")} FCFA` : "",
+    `💰 <b>${isPayoutOrder(p) || p.flow === "sell" ? "À RECEVOIR" : "MONTANT À ENCAISSER"} : ${p.total.toLocaleString("fr-FR")} FCFA</b>`,
+    !isPayoutOrder(p) && p.operatorFee ? `💳 Dont ${esc(p.operatorFeeLabel ?? "frais opérateur")} : ${p.operatorFee.toLocaleString("fr-FR")} FCFA` : "",
     p.commission && p.commission !== p.operatorFee ? `🧾 dont ${esc(p.commissionLabel ?? "frais de service")} : ${p.commission.toLocaleString("fr-FR")} FCFA` : "",
     ...paymentTelegramLines(p),
     p.campayReference ? `🔑 Réf. Campay : <code>${esc(p.campayReference)}</code>` : "",

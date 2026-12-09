@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Modal from "@/components/admin/Modal";
 import { patchForWorkflow, workflowOf, type OrderWorkflow } from "@/lib/orderWorkflow";
 import { paymentProcedureText } from "@/lib/services";
+import { isPayoutService } from "@/lib/orderService";
 
 export interface AdminOrderView {
   id: string;
@@ -51,6 +52,15 @@ export default function OrderDetailsModal({
   const details = useMemo(() => asRecord(order.details), [order.details]);
   const items = Array.isArray(details.items) ? details.items : [];
   const sourceUrl = typeof details.sourceUrl === "string" ? details.sourceUrl : "";
+  const isPayout = isPayoutService({
+    summary: order.summary,
+    details: {
+      service: typeof details.service === "string" ? details.service : undefined,
+      sourceUrl: typeof details.sourceUrl === "string" ? details.sourceUrl : undefined,
+      flow: typeof details.flow === "string" ? details.flow : null,
+      is_payout_service: typeof details.is_payout_service === "boolean" ? details.is_payout_service : undefined,
+    },
+  });
 
   // Montant exact déposé par le client (service + frais opérateur).
   // Nouvelles commandes : details.depositAmount. Anciennes : total enregistré.
@@ -73,6 +83,11 @@ export default function OrderDetailsModal({
     }
     return null;
   })();
+  // Pour un décaissement (payout) : le montant encaissé / à décaisser est le montant
+  // réel du service. Les frais opérateurs (MTN 1,5 % / Orange 1 %) sont absorbés par la
+  // boutique pour le compte du client : on les retire du total stocké pour afficher /
+  // calculer le montant exact à verser au client.
+  const payoutAmount = isPayout ? Math.max(0, depositAmount - (operatorFeeInfo ? operatorFeeInfo.fee : 0)) : depositAmount;
   const storedCost = order.cost ?? details.cost;
   const [cost, setCost] = useState(storedCost === undefined || storedCost === null ? "" : String(storedCost));
   const [note, setNote] = useState(typeof details.internalNote === "string" ? details.internalNote : "");
@@ -146,7 +161,7 @@ export default function OrderDetailsModal({
         notify(typeof data?.error === "string" ? data.error : "Coût non enregistré.", false);
         return;
       }
-      const profit = Math.round((depositAmount - value) * 100) / 100;
+      const profit = Math.round((payoutAmount - value) * 100) / 100;
       const nextDetails = { ...details, cost: value, profit };
       onUpdated({ ...order, cost: value, profit, details: nextDetails });
       notify("Coût réel enregistré. Le bénéfice a été recalculé.", true);
@@ -231,10 +246,12 @@ export default function OrderDetailsModal({
     <Modal title={`Commande #${order.id.slice(-8).toUpperCase()}`} onClose={onClose}>
       <div className="mb-3 rounded-xl px-4 py-3" style={{ background: "rgba(197,154,74,0.12)", border: "1px solid var(--gold)" }}>
         <div className="flex items-center justify-between gap-3">
-          <span className="text-xs font-bold uppercase tracking-wider" style={{ color: "var(--text-secondary)" }}>Montant à encaisser (Frais inclus)</span>
-          <span className="text-lg font-black tabular-nums" style={{ color: "var(--gold)" }}>{depositAmount.toLocaleString("fr-FR")} FCFA</span>
+          <span className="text-xs font-bold uppercase tracking-wider" style={{ color: "var(--text-secondary)" }}>
+            {isPayout ? "Montant à décaisser (à envoyer au client)" : "Montant à encaisser (Frais inclus)"}
+          </span>
+          <span className="text-lg font-black tabular-nums" style={{ color: "var(--gold)" }}>{(isPayout ? payoutAmount : depositAmount).toLocaleString("fr-FR")} FCFA</span>
         </div>
-        {operatorFeeInfo && (
+        {!isPayout && operatorFeeInfo && (
           <p className="mt-1 text-[11px] tabular-nums" style={{ color: "var(--text-muted)" }}>
             Dont {operatorFeeInfo.label} : {operatorFeeInfo.fee.toLocaleString("fr-FR")} FCFA
           </p>
@@ -285,8 +302,14 @@ export default function OrderDetailsModal({
         <p className="text-xs font-bold uppercase tracking-wider mb-3" style={{ color: "var(--text-muted)" }}>Informations de paiement</p>
         <p className="text-sm text-white"><span style={{ color: "var(--text-muted)" }}>Mode choisi : </span><strong>{String(details.payment_label || order.payment_method || "—")}</strong></p>
         <p className="mt-2 text-sm text-white"><span style={{ color: "var(--text-muted)" }}>Procédure affichée au client : </span>{procedure || "—"}</p>
-        <p className="mt-3 text-sm font-black text-white" style={{ fontVariantNumeric: "tabular-nums" }}>Montant à encaisser (frais inclus) : {Number(order.total || 0).toLocaleString("fr-FR")} FCFA</p>
-        <p className="mt-1 text-sm text-white/80" style={{ fontVariantNumeric: "tabular-nums" }}>{feeTitle} : {Number.isFinite(fee) ? fee.toLocaleString("fr-FR") : "0"} FCFA</p>
+        <p className="mt-3 text-sm font-black text-white" style={{ fontVariantNumeric: "tabular-nums" }}>
+          {isPayout
+            ? `Montant à décaisser (à envoyer au client) : ${payoutAmount.toLocaleString("fr-FR")} FCFA`
+            : `Montant à encaisser (frais inclus) : ${Number(order.total || 0).toLocaleString("fr-FR")} FCFA`}
+        </p>
+        {!isPayout && (
+          <p className="mt-1 text-sm text-white/80" style={{ fontVariantNumeric: "tabular-nums" }}>{feeTitle} : {Number.isFinite(fee) ? fee.toLocaleString("fr-FR") : "0"} FCFA</p>
+        )}
         <p className="mt-1 text-sm text-white/80" style={{ fontVariantNumeric: "tabular-nums" }}>Coût réel : {Number.isFinite(shownCost) ? shownCost.toLocaleString("fr-FR") : "0"} FCFA</p>
         <p className="mt-1 text-sm font-bold" style={{ color: "var(--gold)", fontVariantNumeric: "tabular-nums" }}>Bénéfice : {Number.isFinite(shownProfit) ? shownProfit.toLocaleString("fr-FR") : "0"} FCFA</p>
         <p className="mt-1 text-sm text-white/80" style={{ fontVariantNumeric: "tabular-nums" }}>Versement client (payout) : {Number.isFinite(shownPayout) ? shownPayout.toLocaleString("fr-FR") : "0"} FCFA</p>
@@ -348,7 +371,7 @@ export default function OrderDetailsModal({
       </label>
       <p className="mt-2 text-xs tabular-nums" style={{ color: "var(--text-muted)" }}>
         Bénéfice : {Number.isFinite(Number(cost)) && cost !== ""
-          ? `${(depositAmount - Number(cost)).toLocaleString("fr-FR")} FCFA`
+          ? `${(payoutAmount - Number(cost)).toLocaleString("fr-FR")} FCFA`
           : "—"}
       </p>
       <button
