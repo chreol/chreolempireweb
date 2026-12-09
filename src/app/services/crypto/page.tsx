@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import { useSession } from "next-auth/react";
 import Image from "next/image";
 import { track } from "@vercel/analytics";
 import { motion, AnimatePresence } from "framer-motion";
@@ -35,6 +36,8 @@ const PAGE_FAQ_SCHEMA = {
 
 export default function CryptoPage() {
   useEffect(() => { track("service_view", { service: "crypto" }); }, []);
+  const { data: session } = useSession();
+  const sessionUserId = (session?.user as { id?: string } | undefined)?.id?.trim() || null;
   const { addItem } = useCart();
   const { addEntry } = useHistory();
   const { showToast } = useToast();
@@ -165,31 +168,44 @@ export default function CryptoPage() {
     const paysByMomo = choice?.id === "mtn" || choice?.id === "orange";
     const id = orderIdRef.current || `crypto-${cryptoId}-${Date.now()}`;
     orderIdRef.current = id;
+    const serviceFcfa = Math.round(direction === "sell" ? fcfaReceived : typedFcfa);
+    const finalTotal = direction === "sell" ? serviceFcfa : Math.round(choice?.due ?? serviceFcfa);
+    const qtyForOrder = direction === "sell" ? +cryptoQty.toFixed(6) : +cryptoReceived.toFixed(6);
+    const sellOperator = receiveMode === "paypal" ? "PayPal" : op;
     fetch("/api/notify-order", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         orderId: id,
+        userId: sessionUserId,
         clientName: direction === "sell" ? beneficiary : email.split("@")[0],
         clientEmail: email,
         clientPhone: momoPhone.replace(/\D/g, ""),
-        paymentMethod: direction === "sell" ? op : "Crypto",
+        paymentMethod: direction === "sell" ? sellOperator : (choice?.label || "Crypto"),
         collectionOperator: direction === "buy" && paysByMomo ? choice?.id : undefined,
         items: [{
           name: direction === "sell" ? `Vente ${crypto.name} (${network})` : `Achat ${crypto.name} (${network})`,
           qty: 1,
-          price: direction === "sell" ? fcfaReceived : typedFcfa,
+          price: serviceFcfa,
           amount: direction === "sell"
             ? `${cryptoQty.toFixed(6)} ${crypto.unit} → ${fcfaReceived.toLocaleString("fr-FR")} FCFA`
-            : `${typedFcfa.toLocaleString("fr-FR")} FCFA → ${cryptoReceived.toFixed(6)} ${crypto.unit}`,
+            : `${serviceFcfa.toLocaleString("fr-FR")} FCFA → ${cryptoReceived.toFixed(6)} ${crypto.unit}`,
           details: buildDetails(),
         }],
-        total: direction === "sell" ? fcfaReceived : typedFcfa,
+        total: finalTotal,
+        serviceTotal: serviceFcfa,
+        operatorFee: direction === "buy" && choice && choice.fee > 0 ? choice.fee : undefined,
+        flow: direction,
+        rate: direction === "sell" ? crypto.buyRate : crypto.sellRate,
         currency: fiat,
         sourceUrl: window.location.href,
         cryptoWallet: direction === "sell" ? (CRYPTO_WALLETS[cryptoId]?.[network] ?? "") : walletAddr.trim(),
         cryptoNetwork: network,
-        crypto_qty: cryptoQty,
+        cryptoQty: qtyForOrder,
+        payoutOperator: direction === "sell" ? sellOperator : undefined,
+        payoutPhone: direction === "sell" ? (receiveMode === "paypal" ? paypalPayout.trim() : `+237 ${momoPhone}`) : undefined,
+        beneficiaryName: direction === "sell" ? beneficiary.trim() : undefined,
+        paypalEmail: direction === "sell" && receiveMode === "paypal" ? paypalPayout.trim() : undefined,
       }),
     }).catch(() => {});
   }
@@ -475,9 +491,15 @@ export default function CryptoPage() {
                       <button type="button" key={o.id} onClick={() => setMomoOp(o.id)}
                         className="flex-1 flex items-center gap-2 p-2.5 rounded-xl transition-all"
                         style={{ background: momoOp === o.id ? o.color + "20" : "var(--bg-card)", border: `2px solid ${momoOp === o.id ? o.color : "var(--border)"}` }}>
-                        <div className="relative w-8 h-8 rounded-lg overflow-hidden shrink-0">
-                          <Image src={o.image} alt={o.name} fill style={{ objectFit: "cover" }} unoptimized />
-                        </div>
+                        {o.image ? (
+                          <div className="relative w-8 h-8 rounded-lg overflow-hidden shrink-0">
+                            <Image src={o.image} alt={o.name} fill style={{ objectFit: "cover" }} unoptimized />
+                          </div>
+                        ) : (
+                          <div className="w-8 h-8 rounded-lg flex items-center justify-center font-black text-white text-xs shrink-0" style={{ background: o.color }}>
+                            {o.name.slice(0, 1)}
+                          </div>
+                        )}
                         <span className="text-xs font-bold leading-tight" style={{ color: momoOp === o.id ? o.color : "var(--text-secondary)" }}>{o.name}</span>
                       </button>
                     ))}

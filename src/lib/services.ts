@@ -48,6 +48,7 @@ export const IMAGES = {
   transfer: "/assets/Chreol Empire Transfert.png",
   mtn:     "/assets/MTN Mobile Money (MoMo) Payment .webp",
   orange:  "/assets/orange-money.webp",
+  gimac:   "/assets/gimac.svg",
   expressUnion: "/assets/Express Union logo.webp",
   yoomee: "/assets/Yoomee Money logo.webp",
   canal:   "/assets/Canal-Plus logo.webp",
@@ -387,7 +388,7 @@ export function formatCryptoUnits(amount: number, unit: string): string {
 export const MOMO_OPERATORS = [
   { id: "orange", name: "Orange Money",  color: "#FF6600", image: IMAGES.orange },
   { id: "mtn",    name: "MTN MoMo",      color: "#FFC107", image: IMAGES.mtn },
-  { id: "gimac",  name: "Gimac",         color: "#006B3D", image: "" },
+  { id: "gimac",  name: "Gimac",         color: "#006B3D", image: IMAGES.gimac },
   { id: "eu",     name: "Express Union", color: "#0066CC", image: IMAGES.expressUnion },
   { id: "yoomee", name: "Yoomee Money",  color: "#9B59B6", image: IMAGES.yoomee },
 ];

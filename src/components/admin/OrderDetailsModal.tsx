@@ -5,7 +5,8 @@ import Modal from "@/components/admin/Modal";
 import { patchForWorkflow, workflowOf, type OrderWorkflow } from "@/lib/orderWorkflow";
 import { paymentProcedureText } from "@/lib/services";
 import { isPayoutService } from "@/lib/orderService";
-import { renderOrderDetails } from "@/components/ClientOrderDetailsModal";
+import TransactionReceipt from "@/components/TransactionReceipt";
+import { parseOrderItems, presentTransaction } from "@/lib/transactionPresenter";
 
 export interface AdminOrderView {
   id: string;
@@ -51,7 +52,7 @@ export default function OrderDetailsModal({
   onUpdated: (order: AdminOrderView) => void;
 }) {
   const details = useMemo(() => asRecord(order.details), [order.details]);
-  const items = Array.isArray(details.items) ? details.items : [];
+  const items = useMemo(() => parseOrderItems(details.items), [details.items]);
   const sourceUrl = typeof details.sourceUrl === "string" ? details.sourceUrl : "";
   const isPayout = isPayoutService({
     summary: order.summary,
@@ -62,7 +63,7 @@ export default function OrderDetailsModal({
       is_payout_service: typeof details.is_payout_service === "boolean" ? details.is_payout_service : undefined,
     },
   });
-  const txRows = renderOrderDetails(details);
+  const presented = useMemo(() => presentTransaction(order, "admin"), [order]);
 
   // Montant exact déposé par le client (service + frais opérateur).
   // Nouvelles commandes : details.depositAmount. Anciennes : total enregistré.
@@ -235,9 +236,6 @@ export default function OrderDetailsModal({
     : feeLabel
       ? `Dont ${feeLabel}`
       : "Dont frais de retrait (1,5 %)";
-  const shownCost = Number(order.cost ?? details.cost ?? 0);
-  const shownProfit = Number(order.profit ?? details.profit ?? (Number(order.total || 0) - shownCost));
-  const shownPayout = Number(order.payout ?? details.payout ?? 0);
   const proof = order.proof_url || (typeof details.payment_proof_url === "string" ? details.payment_proof_url : "");
   const dateLabel = order.created_at
     ? new Date(order.created_at).toLocaleString("fr-FR", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })
@@ -312,22 +310,7 @@ export default function OrderDetailsModal({
         {!isPayout && (
           <p className="mt-1 text-sm text-white/80" style={{ fontVariantNumeric: "tabular-nums" }}>{feeTitle} : {Number.isFinite(fee) ? fee.toLocaleString("fr-FR") : "0"} FCFA</p>
         )}
-        {txRows.length > 0 && (
-          <div className="mt-3 rounded-xl border border-white/10 bg-black/30 p-3">
-            <p className="text-[10px] font-black uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>Détails de la transaction</p>
-            <ul className="mt-2 flex flex-col gap-1.5">
-              {txRows.map((row, i) => (
-                <li key={`${row.label}-${i}`} className="flex items-start justify-between gap-2 text-[11px]">
-                  <span style={{ color: "var(--text-muted)" }}>{row.label}</span>
-                  <span className="text-right font-bold text-white break-words" style={{ fontVariantNumeric: "tabular-nums" }}>{row.value}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-        <p className="mt-1 text-sm text-white/80" style={{ fontVariantNumeric: "tabular-nums" }}>Coût réel : {Number.isFinite(shownCost) ? shownCost.toLocaleString("fr-FR") : "0"} FCFA</p>
-        <p className="mt-1 text-sm font-bold" style={{ color: "var(--gold)", fontVariantNumeric: "tabular-nums" }}>Bénéfice : {Number.isFinite(shownProfit) ? shownProfit.toLocaleString("fr-FR") : "0"} FCFA</p>
-        <p className="mt-1 text-sm text-white/80" style={{ fontVariantNumeric: "tabular-nums" }}>Versement client (payout) : {Number.isFinite(shownPayout) ? shownPayout.toLocaleString("fr-FR") : "0"} FCFA</p>
+        <TransactionReceipt presented={presented} compact />
         {proof ? (
           <a href={proof} target="_blank" rel="noopener noreferrer" className="mt-3 inline-flex min-h-11 items-center rounded-full px-4 text-sm font-black text-black" style={{ background: "var(--gold)" }}>
             Voir la capture
@@ -430,6 +413,36 @@ export default function OrderDetailsModal({
       >
         {busy === "invoice" ? "Envoi..." : "Envoyer la facture par email"}
       </button>
+
+      {presented.profitability && (
+        <section className="mt-4 rounded-2xl border border-[var(--gold)]/30 bg-[#111111] p-4">
+          <p className="text-xs font-black uppercase tracking-wider" style={{ color: "var(--gold)" }}>
+            Rentabilité
+          </p>
+          <dl className="mt-2.5 flex flex-col gap-1.5 text-sm">
+            <div className="flex justify-between gap-3">
+              <dt style={{ color: "var(--text-muted)" }}>Coût réel</dt>
+              <dd className="font-bold text-white tabular-nums">
+                {presented.profitability.cost.toLocaleString("fr-FR")} FCFA
+              </dd>
+            </div>
+            <div className="flex justify-between gap-3">
+              <dt style={{ color: "var(--text-muted)" }}>Bénéfice</dt>
+              <dd className="font-black tabular-nums" style={{ color: "var(--gold)" }}>
+                {presented.profitability.profit.toLocaleString("fr-FR")} FCFA
+              </dd>
+            </div>
+            {presented.profitability.isPayout && (
+              <div className="flex justify-between gap-3">
+                <dt style={{ color: "var(--text-muted)" }}>Versement client</dt>
+                <dd className="font-bold text-white tabular-nums">
+                  {presented.profitability.payout.toLocaleString("fr-FR")} FCFA
+                </dd>
+              </div>
+            )}
+          </dl>
+        </section>
+      )}
 
       {error && <p className="text-xs mt-3" style={{ color: "#EF4444" }}>{error}</p>}
       {message && <p className="text-xs mt-3" style={{ color: "#10B981" }}>{message}</p>}

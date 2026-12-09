@@ -1,13 +1,14 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import { useSession } from "next-auth/react";
 import Image from "next/image";
 import { track } from "@vercel/analytics";
 import { motion, AnimatePresence } from "framer-motion";
-import { PAYPAL_RATES, PAYPAL_LIMITS, MOMO_OPERATORS, IWOPAY_METHOD, PAYPAL_PAY_METHOD, CRYPTO_PAY_METHOD, IWOPAY_SCOPE, IMAGES, CONTACT, ORANGE_MONEY_COMMERCE, MTN_MONEY, collectionFee, collectionFeeLabel, isAltPay } from "@/lib/services";
+import { PAYPAL_RATES, PAYPAL_LIMITS, CRYPTO_WALLETS, MOMO_OPERATORS, IWOPAY_METHOD, PAYPAL_PAY_METHOD, CRYPTO_PAY_METHOD, IWOPAY_SCOPE, IMAGES, CONTACT, ORANGE_MONEY_COMMERCE, MTN_MONEY, collectionFee, collectionFeeLabel, isAltPay } from "@/lib/services";
 import { saveClientInfo } from "@/lib/clientInfo";
 import WAPopover from "@/components/WAPopover";
-import USSDOrderFlow from "@/components/USSDOrderFlow";
+import USSDOrderFlow, { type PaymentChoice } from "@/components/USSDOrderFlow";
 import PayInstruction from "@/components/PayInstruction";
 import RelatedServices from "@/components/RelatedServices";
 import { useCart } from "@/contexts/CartContext";
@@ -105,6 +106,8 @@ function PaypalIdField({
 
 export default function PaypalPage() {
   useEffect(() => { track("service_view", { service: "paypal" }); }, []);
+  const { data: session } = useSession();
+  const sessionUserId = (session?.user as { id?: string } | undefined)?.id?.trim() || null;
   const { addItem } = useCart();
   const { addEntry } = useHistory();
   const { showToast } = useToast();
@@ -260,24 +263,34 @@ export default function PaypalPage() {
     return `💳 ACHAT PAYPAL${ref}\nCompte PayPal (${idLabel}) : ${paypalId}\nMontant : ${buyFcfa.toLocaleString("fr-FR")} FCFA\n${feeLabel} : ${operatorFee.toLocaleString("fr-FR")} FCFA\nTotal payé : ${buyTotal.toLocaleString("fr-FR")} FCFA\nÀ recevoir : ${eurResult}€\nTaux : 1€ = ${buyRate} FCFA\n\n💰 Paiement\nOpérateur : ${op}${payDetail}`;
   }
 
-  async function sendNotification() {
-    const op = PAY_CHOICES.find(o => o.id === (momoOp ?? ""))?.name ?? momoOp ?? "Via WhatsApp";
+  async function sendNotification(choice?: PaymentChoice) {
+    const selectedOpId = choice?.id ?? momoOp ?? "";
+    const op = choice?.label ?? (PAY_CHOICES.find(o => o.id === selectedOpId)?.name ?? (selectedOpId || "Via WhatsApp"));
+    const paysByMomo = selectedOpId === "mtn" || selectedOpId === "orange";
     const phone = `${momoDialCode}${momoPhone}`.replace(/\D/g, "");
     if (!orderIdRef.current) {
       const id = makeId(`paypal-${direction}`);
       orderIdRef.current = id;
       setPublicRef(id.slice(-8).toUpperCase());
     }
+    const feeForChoice = direction === "buy" ? (choice ? choice.fee : operatorFee) : 0;
+    const totalForChoice = direction === "buy" ? (choice ? choice.due : buyTotal) : fcfaResult;
+    const cryptoWalletForOrder =
+      selectedOpId === "crypto"
+        ? (direction === "sell" ? payoutWallet.trim() : (CRYPTO_WALLETS.usdt?.TRC20 ?? ""))
+        : undefined;
     try {
       const res = await fetch("/api/notify-order", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         orderId: orderIdRef.current,
+        userId: sessionUserId,
         clientName: effectiveEmail.split("@")[0] || "Client PayPal",
         clientEmail: effectiveEmail,
         clientPhone: phone,
         paymentMethod: op,
+        collectionOperator: direction === "buy" && paysByMomo ? selectedOpId : undefined,
         items: [{
           name: direction === "sell" ? "Vente PayPal Europe" : "Achat PayPal Europe",
           qty: 1,
@@ -287,16 +300,25 @@ export default function PaypalPage() {
             : `${buyFcfa.toLocaleString("fr-FR")} FCFA → ${eurResult}€`,
           details: buildDetails(),
         }],
-        total: totalDue,
-        commission: operatorFee > 0 ? operatorFee : undefined,
-        commissionLabel: operatorFee > 0 ? feeLabel : undefined,
+        total: Math.round(totalForChoice),
+        serviceTotal: direction === "sell" ? fcfaResult : buyFcfa,
+        operatorFee: feeForChoice > 0 ? feeForChoice : undefined,
+        operatorFeeLabel: feeForChoice > 0 ? collectionFeeLabel(selectedOpId) : undefined,
+        commission: feeForChoice > 0 ? feeForChoice : undefined,
+        commissionLabel: feeForChoice > 0 ? collectionFeeLabel(selectedOpId) : undefined,
         // Permet à l'email de distinguer une vente (le client envoie des €)
         // d'un achat (le client règle en FCFA) et d'afficher les bonnes instructions.
         flow: direction,
+        rate: direction === "sell" ? sellRate : buyRate,
         paypalId,
         paypalIdFormat: idFormat,
+        paypalEmail: idFormat === "email" ? paypalId.trim() : effectiveEmail,
         eurAmount: direction === "sell" ? +displayEur.toFixed(2) : eurResult,
+        payoutOperator: direction === "sell" ? op : undefined,
+        payoutPhone: direction === "sell" ? `${momoDialCode} ${momoPhone}` : undefined,
         payoutTarget: `${op} · ${momoDialCode} ${momoPhone}`,
+        cryptoWallet: cryptoWalletForOrder,
+        cryptoNetwork: selectedOpId === "crypto" ? "TRC20" : undefined,
         sourceUrl: window.location.href,
       }),
     });
@@ -663,9 +685,10 @@ export default function PaypalPage() {
           </WAPopover>
         ) : (
           <USSDOrderFlow getOrderId={() => orderIdRef.current}
-            total={buyTotal}
+            total={buyFcfa}
             getMsg={buildMsgPlain}
-            onBeforeOpen={() => { const ok = validate(); if (!ok) { showToast(t("err.fix"), "error"); return false; } sendNotification(); return true; }}
+            onBeforeOpen={() => { const ok = validate(); if (!ok) { showToast(t("err.fix"), "error"); return false; } return true; }}
+            onOperatorSelected={choice => { void sendNotification(choice); }}
             availableOps={["orange", "mtn", "iwopay", "gimac", "paypal", "crypto"]}
             merchantOverride={{
               orange: {

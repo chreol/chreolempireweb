@@ -125,9 +125,11 @@ export default async function CardRegionPage({ params }: { params: Promise<{ slu
 
       {/* Header */}
       <div className="flex items-center gap-4 mb-8">
-        <div className="relative w-20 h-20 rounded-2xl overflow-hidden shrink-0">
-          <Image src={card.image} alt={card.name} fill style={{ objectFit: "cover" }} unoptimized />
-        </div>
+        {card.image && (
+          <div className="relative w-20 h-20 rounded-2xl overflow-hidden shrink-0">
+            <Image src={card.image} alt={card.name} fill style={{ objectFit: "cover" }} unoptimized />
+          </div>
+        )}
         <div>
           <p className="text-xs font-bold uppercase tracking-widest mb-1" style={{ color: "var(--text-muted)" }}>
             {region.flag} Région {region.label}

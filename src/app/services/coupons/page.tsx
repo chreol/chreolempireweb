@@ -315,9 +315,15 @@ export default function CouponsPage() {
                 <button type="button" key={o.id} onClick={() => { setMomoOp(o.id); setErrors(p => ({ ...p, momoOp: "" })); }}
                   className="flex items-center gap-2 p-2.5 rounded-xl transition-all"
                   style={{ background: momoOp === o.id ? o.color + "20" : "var(--bg-card)", border: `2px solid ${momoOp === o.id ? o.color : "var(--border)"}` }}>
-                  <div className="relative w-7 h-7 rounded-lg overflow-hidden shrink-0">
-                    <Image src={o.image} alt={o.name} fill style={{ objectFit: "cover" }} unoptimized />
-                  </div>
+                  {o.image ? (
+                    <div className="relative w-7 h-7 rounded-lg overflow-hidden shrink-0">
+                      <Image src={o.image} alt={o.name} fill style={{ objectFit: "cover" }} unoptimized />
+                    </div>
+                  ) : (
+                    <div className="w-7 h-7 rounded-lg flex items-center justify-center font-black text-white text-[11px] shrink-0" style={{ background: o.color }}>
+                      {o.name.slice(0, 1)}
+                    </div>
+                  )}
                   <span className="text-xs font-bold leading-tight truncate" style={{ color: momoOp === o.id ? o.color : "var(--text-secondary)" }}>{o.name}</span>
                 </button>
               ))}

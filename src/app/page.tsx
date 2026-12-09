@@ -440,7 +440,7 @@ export default function HomePage() {
             { image: null,                 label: "Espèces",            sub: "Paiement en boutique",     emoji: "💵" },
             { image: IMAGES.whatsapp,     label: "WhatsApp",           sub: "Paiement direct",          emoji: "💬" },
             { image: null,                 label: "Paiement rapide",    sub: "Iwopay · OM et MoMo Cameroun", emoji: "💨" },
-            { image: null,                 label: "Gimac",              sub: "Transfert CEMAC",          emoji: "🌍" },
+            { image: IMAGES.gimac,         label: "Gimac",              sub: "Transfert CEMAC",          emoji: "🌍" },
           ] as Array<{ image: string | null; label: string; sub: string; emoji: string }>).map(p => (
             <div key={p.label} className="flex items-center gap-4 px-5 py-4 rounded-2xl"
               style={{ background: "var(--bg-card)", boxShadow: "var(--shadow-border)" }}>

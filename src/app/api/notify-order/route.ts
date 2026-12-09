@@ -111,6 +111,7 @@ export interface NotifyPayload {
   payoutOperator?: string;
   payoutPhone?: string;
   cryptoQty?: number;
+  rate?: number;
   cardMasked?: string;
   clientId?: string;
   beneficiaryName?: string;
@@ -171,7 +172,7 @@ function isPayoutOrder(p: NotifyPayload): boolean {
 }
 
 function pricedTotal(p: NotifyPayload): NotifyPayload {
-  if (p.flow === "sell") return p;
+  if (p.flow === "sell") return { ...p, total: Math.round(Number(p.total) || 0) };
   const items = p.items.map((item) => ({
     ...item,
     qty: Math.max(1, Math.round(Number(item.qty) || 1)),
@@ -1152,7 +1153,7 @@ async function sendTelegram(p: NotifyPayload, markDoneUrl: string, markCancelUrl
 // ── Supabase order save ───────────────────────────────────────────────────────
 
 async function saveOrderToSupabase(p: NotifyPayload): Promise<boolean> {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY
     || process.env.SUPABASE_SERVICE_KEY
     || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
@@ -1161,6 +1162,9 @@ async function saveOrderToSupabase(p: NotifyPayload): Promise<boolean> {
     console.error("[notify-order] Supabase non configuré (URL ou clé manquante)");
     return false;
   }
+  if (!process.env.SUPABASE_SERVICE_ROLE_KEY && !process.env.SUPABASE_SERVICE_KEY) {
+    console.warn("[notify-order] SUPABASE_SERVICE_ROLE_KEY absente, insertion avec clé anon (RLS actif).");
+  }
 
   const summary = p.items.map(i => `${i.name} ×${i.qty}`).join(", ");
   const service = p.sourceUrl?.split("/").filter(Boolean).pop() ?? "whatsapp";
@@ -1168,6 +1172,7 @@ async function saveOrderToSupabase(p: NotifyPayload): Promise<boolean> {
   const validUserId = typeof p.userId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(p.userId.trim())
     ? p.userId.trim()
     : null;
+  const roundedTotal = Math.round(Number(p.total) || 0);
 
   const paymentDetails = paymentDetailsFor(p.collectionOperator || p.paymentMethod, p);
   // Clés de transaction spécifiques au service (affichées dans le bloc « Détails »).
@@ -1178,18 +1183,29 @@ async function saveOrderToSupabase(p: NotifyPayload): Promise<boolean> {
   if (p.payoutOperator) detailsExtra.payout_operator = p.payoutOperator;
   if (p.payoutPhone) detailsExtra.payout_phone = p.payoutPhone;
   if (p.cryptoQty !== undefined && p.cryptoQty !== null) detailsExtra.crypto_qty = p.cryptoQty;
+  if (p.rate !== undefined && p.rate !== null) detailsExtra.rate = p.rate;
   if (p.cardMasked) detailsExtra.card_masked = p.cardMasked;
   if (p.clientId) detailsExtra.client_id = p.clientId;
   if (p.beneficiaryName) detailsExtra.beneficiary_name = p.beneficiaryName;
   if (p.paypalEmail) detailsExtra.paypal_email = p.paypalEmail;
+  if (p.paypalId) detailsExtra.paypalId = p.paypalId;
+  if (p.paypalIdFormat) detailsExtra.paypalIdFormat = p.paypalIdFormat;
+  if (p.eurAmount !== undefined && p.eurAmount !== null) detailsExtra.eurAmount = p.eurAmount;
   try {
-    console.log("[notify-order] Sauvegarde commande Supabase...", { orderId: p.orderId, total: p.total, userId: validUserId, clientEmail: normalizedEmail });
+    console.log("[notify-order] Sauvegarde commande Supabase...", {
+      orderId: p.orderId,
+      service,
+      paymentMethod: p.paymentMethod,
+      total: roundedTotal,
+      userId: validUserId,
+      clientEmail: normalizedEmail,
+    });
     const ok = await insertOrderWithMargin(url, key, {
       id:             p.orderId,
       ...(validUserId ? { user_id: validUserId } : {}),
       type:           "achat",
       summary,
-      total:          p.total,
+      total:          roundedTotal,
       payment_method: paymentMethodCode(p.collectionOperator || p.paymentMethod) || p.paymentMethod,
       proof_url:      p.paymentProofUrl || null,
       item_count:     p.items.length,
@@ -1208,14 +1224,14 @@ async function saveOrderToSupabase(p: NotifyPayload): Promise<boolean> {
         items: p.items,
         commission: p.commission ?? 0,
         commissionLabel: p.commissionLabel ?? null,
-        serviceTotal: p.serviceTotal ?? p.total,
+        serviceTotal: p.serviceTotal ?? roundedTotal,
         operatorFee: p.operatorFee ?? 0,
         operatorFeeLabel: p.operatorFeeLabel ?? null,
-        depositAmount: p.depositAmount ?? p.total,
+        depositAmount: p.depositAmount ?? roundedTotal,
         collectionOperator: p.collectionOperator ?? null,
         cryptoWallet: p.cryptoWallet ?? null,
         cryptoNetwork: p.cryptoNetwork ?? null,
-        paypalEmail: CONTACT.paypalEmail,
+        merchantPaypalEmail: CONTACT.paypalEmail,
         payoutTarget: p.payoutTarget ?? null,
         userId: validUserId ?? p.userId ?? null,
         payment_code: paymentMethodCode(p.collectionOperator || p.paymentMethod),
@@ -1225,7 +1241,12 @@ async function saveOrderToSupabase(p: NotifyPayload): Promise<boolean> {
       },
     }, service);
     if (!ok) {
-      console.error("[notify-order] Échec sauvegarde commande Supabase:", p.orderId);
+      console.error("[notify-order] Échec sauvegarde commande Supabase:", {
+        orderId: p.orderId,
+        service,
+        paymentMethod: p.paymentMethod,
+        clientEmail: normalizedEmail,
+      });
     }
     return ok;
   } catch (error) {
@@ -1288,7 +1309,7 @@ export async function POST(request: Request): Promise<Response> {
   //    Une vente PayPal puis un achat PayPal avec le même email ne sont donc
   //    plus considérés comme des doublons.
   let duplicateOrder = false;
-  const sbUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const sbUrl = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
   const sbKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
   if (sbUrl && sbKey) {
     try {

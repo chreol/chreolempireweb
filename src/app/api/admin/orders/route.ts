@@ -29,7 +29,7 @@ export async function GET(req: NextRequest): Promise<Response> {
 
   console.log("Service Key loaded:", !!process.env.SUPABASE_SERVICE_ROLE_KEY);
 
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
   if (!url) return Response.json({ error: "Supabase non configuré" }, { status: 503 });
 
   const { searchParams } = new URL(req.url);
@@ -72,7 +72,7 @@ export async function GET(req: NextRequest): Promise<Response> {
 export async function PATCH(req: NextRequest): Promise<Response> {
   if (!(await authOk(req))) return Response.json({ error: "Non autorisé" }, { status: 401 });
 
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
   if (!url) return Response.json({ error: "Supabase non configuré" }, { status: 503 });
 
   const body = await req.json();

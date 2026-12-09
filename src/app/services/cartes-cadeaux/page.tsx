@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import { useSession } from "next-auth/react";
 import Image from "next/image";
 import { track } from "@vercel/analytics";
 import { useCart } from "@/contexts/CartContext";
@@ -76,6 +77,8 @@ const GC_REVIEW_POOL = [
 
 export default function CartesCadeauxPage() {
   useEffect(() => { track("service_view", { service: "cartes-cadeaux" }); }, []);
+  const { data: session } = useSession();
+  const sessionUserId = (session?.user as { id?: string } | undefined)?.id?.trim() || null;
   const { addItem } = useCart();
   const { t: tl } = useLanguage();
   const { showToast } = useToast();
@@ -225,6 +228,7 @@ export default function CartesCadeauxPage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         orderId: id,
+        userId: sessionUserId,
         clientName: email.split("@")[0],
         clientEmail: email,
         clientPhone,

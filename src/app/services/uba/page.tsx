@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
+import { useSession } from "next-auth/react";
 import Image from "next/image";
 import { track } from "@vercel/analytics";
 import { motion, AnimatePresence } from "framer-motion";
@@ -40,6 +41,8 @@ function calcFee(amount: number) {
 
 export default function UBAPage() {
   useEffect(() => { track("service_view", { service: "uba" }); }, []);
+  const { data: session } = useSession();
+  const sessionUserId = (session?.user as { id?: string } | undefined)?.id?.trim() || null;
   const { addItem } = useCart();
   const { addEntry } = useHistory();
   const { t } = useLanguage();
@@ -189,6 +192,7 @@ export default function UBAPage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         orderId: id,
+        userId: sessionUserId,
         clientName: fullName || email.split("@")[0],
         clientEmail: email,
         clientPhone: phone,

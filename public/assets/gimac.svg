@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="GIMAC">
+  <defs>
+    <linearGradient id="gimac-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00874E" />
+      <stop offset="100%" stop-color="#004D2B" />
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="24" fill="url(#gimac-bg)" />
+  <circle cx="64" cy="48" r="24" fill="none" stroke="#FBBF24" stroke-width="4" />
+  <ellipse cx="64" cy="48" rx="11" ry="24" fill="none" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="2.5" />
+  <line x1="40" y1="48" x2="88" y2="48" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="2.5" />
+  <text x="64" y="102" text-anchor="middle" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="24" font-weight="900" letter-spacing="1.5" fill="#FFFFFF">GIMAC</text>
+</svg>

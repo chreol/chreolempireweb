@@ -91,7 +91,7 @@ function headers(key: string) {
 }
 
 export async function insertOrderWithMargin(url: string, key: string, row: Row, service: string): Promise<boolean> {
-  const total = Number(row.total) || 0;
+  const total = Math.round(Number(row.total) || 0);
   const previous = row.details && typeof row.details === "object" ? row.details as Row : {};
   const margin = economicsForService(service, total, {
     flow: typeof previous.flow === "string" ? previous.flow : undefined,
@@ -104,17 +104,41 @@ export async function insertOrderWithMargin(url: string, key: string, row: Row, 
     payout: margin.payout,
     is_payout_service: margin.isPayout,
   };
-  const payload = { ...row, details, cost: margin.cost, profit: margin.profit, payout: margin.payout };
+  const payload: Row = {
+    ...row,
+    total,
+    details,
+    cost: margin.cost,
+    profit: margin.profit,
+    payout: margin.payout,
+  };
   const endpoint = `${url}/rest/v1/orders`;
 
   let response = await fetch(endpoint, { method: "POST", headers: headers(key), body: JSON.stringify(payload) });
-  if (response.status === 400 && "user_id" in payload) {
+  if (response.status === 400) {
     const errText = await response.clone().text().catch(() => "");
-    if (errText.includes("user_id")) {
-      console.warn("[orders] fallback insert sans user_id :", errText);
+    console.error("[orders] insert 400 initial :", { id: row.id, service, errText });
+    if (errText.includes("user_id") && "user_id" in payload) {
       const rest = { ...payload };
-      delete (rest as { user_id?: unknown }).user_id;
+      delete rest.user_id;
       response = await fetch(endpoint, { method: "POST", headers: headers(key), body: JSON.stringify(rest) });
+    }
+    if (response.status === 400) {
+      const retryCore: Row = {
+        id: row.id,
+        summary: row.summary,
+        total,
+        payment_method: row.payment_method,
+        client_name: row.client_name,
+        client_email: row.client_email,
+        client_phone: row.client_phone,
+        status: row.status ?? "pending",
+        payment_status: row.payment_status ?? "manual",
+        details,
+      };
+      if (row.user_id && !errText.includes("user_id")) retryCore.user_id = row.user_id;
+      console.warn("[orders] fallback insert colonnes essentielles :", { id: row.id, service });
+      response = await fetch(endpoint, { method: "POST", headers: headers(key), body: JSON.stringify(retryCore) });
     }
   }
   if (response.status === 409 && row.id) {
@@ -122,7 +146,7 @@ export async function insertOrderWithMargin(url: string, key: string, row: Row, 
       method: "PATCH",
       headers: headers(key),
       body: JSON.stringify({
-        total: row.total,
+        total,
         payment_method: row.payment_method,
         proof_url: row.proof_url ?? null,
         ...(row.user_id ? { user_id: row.user_id } : {}),
@@ -135,7 +159,15 @@ export async function insertOrderWithMargin(url: string, key: string, row: Row, 
     });
   }
   if (!response.ok) {
-    console.error("[orders] enregistrement marge", response.status, await response.text().catch(() => ""));
+    const errBody = await response.text().catch(() => "");
+    console.error("[orders] échec enregistrement commande Supabase :", {
+      status: response.status,
+      id: row.id,
+      service,
+      payment_method: row.payment_method,
+      client_email: row.client_email,
+      errBody,
+    });
     return false;
   }
   return true;

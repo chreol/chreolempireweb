@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import { useSession } from "next-auth/react";
 import Image from "next/image";
 import { track } from "@vercel/analytics";
 import { motion, AnimatePresence } from "framer-motion";
@@ -35,6 +36,8 @@ type IdType = "phone" | "decoder";
 
 export default function FacturesPage() {
   useEffect(() => { track("service_view", { service: "factures" }); }, []);
+  const { data: session } = useSession();
+  const sessionUserId = (session?.user as { id?: string } | undefined)?.id?.trim() || null;
   const { addEntry } = useHistory();
   const { showToast } = useToast();
   const { t } = useLanguage();
@@ -130,6 +133,7 @@ export default function FacturesPage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         orderId: id,
+        userId: sessionUserId,
         clientName: email.split("@")[0],
         clientEmail: email,
         clientPhone: (idType === "phone" ? identifier : contactPhone).replace(/\D/g, ""),
@@ -200,6 +204,7 @@ export default function FacturesPage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         orderId: id,
+        userId: sessionUserId,
         clientName: email.split("@")[0],
         clientEmail: email,
         clientPhone: srcPhone,
@@ -480,9 +485,15 @@ export default function FacturesPage() {
                       color: srcOp === o.id ? o.color : "var(--text-secondary)",
                     }}
                   >
-                    <div className="relative w-8 h-8 rounded-lg overflow-hidden">
-                      <Image src={o.image} alt={o.name} fill style={{ objectFit: "cover" }} unoptimized />
-                    </div>
+                    {o.image ? (
+                      <div className="relative w-8 h-8 rounded-lg overflow-hidden">
+                        <Image src={o.image} alt={o.name} fill style={{ objectFit: "cover" }} unoptimized />
+                      </div>
+                    ) : (
+                      <div className="w-8 h-8 rounded-lg flex items-center justify-center font-black text-white text-xs" style={{ background: o.color }}>
+                        {o.name.slice(0, 1)}
+                      </div>
+                    )}
                     <span className="leading-tight text-center">{o.name}</span>
                   </button>
                 ))}
@@ -521,9 +532,15 @@ export default function FacturesPage() {
                       color: dstOp === o.id ? o.color : "var(--text-secondary)",
                     }}
                   >
-                    <div className="relative w-8 h-8 rounded-lg overflow-hidden">
-                      <Image src={o.image} alt={o.name} fill style={{ objectFit: "cover" }} unoptimized />
-                    </div>
+                    {o.image ? (
+                      <div className="relative w-8 h-8 rounded-lg overflow-hidden">
+                        <Image src={o.image} alt={o.name} fill style={{ objectFit: "cover" }} unoptimized />
+                      </div>
+                    ) : (
+                      <div className="w-8 h-8 rounded-lg flex items-center justify-center font-black text-white text-xs" style={{ background: o.color }}>
+                        {o.name.slice(0, 1)}
+                      </div>
+                    )}
                     <span className="leading-tight text-center">{o.name}</span>
                   </button>
                 ))}

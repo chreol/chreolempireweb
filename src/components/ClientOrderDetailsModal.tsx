@@ -6,6 +6,8 @@ import { motion } from "framer-motion";
 import { X, RefreshCw, MessageCircle } from "lucide-react";
 import { canDownloadInvoice } from "@/lib/companyInfo";
 import { CONTACT, paymentProcedureText } from "@/lib/services";
+import TransactionReceipt from "@/components/TransactionReceipt";
+import { presentTransaction } from "@/lib/transactionPresenter";
 
 export type ClientOrderStatusValue = "pending" | "completed" | "cancelled";
 
@@ -76,35 +78,426 @@ const ORDER_DETAIL_LABELS: Record<string, string> = {
   coupon_type: "Type de coupon",
   coupon_value_eur: "Valeur du coupon (EUR)",
   coupon_code: "Code du coupon",
-  payout_operator: "Opérateur de versement",
-  payout_phone: "Téléphone de versement",
+  payout_operator: "Opérateur",
+  payout_phone: "Numéro de réception",
+  payoutTarget: "Cible de versement",
   crypto_network: "Réseau crypto",
-  wallet_address: "Adresse wallet crypto",
+  cryptoNetwork: "Réseau crypto",
+  wallet_address: "Adresse wallet",
+  cryptoWallet: "Adresse wallet",
   crypto_qty: "Quantité crypto",
   paypal_email: "Email PayPal",
+  paypalEmail: "Email PayPal",
+  paypalId: "Compte PayPal",
+  cardName: "Nom de la carte",
+  card_name: "Nom de la carte",
+  cardNumber: "Numéro de carte",
+  card_number: "Numéro de carte",
   flow: "Type de transaction",
-  collectionOperator: "Opérateur de collection",
+  collectionOperator: "Opérateur de paiement",
   serviceTotal: "Montant du service",
   depositAmount: "Montant à déposer",
   commission: "Commission",
   operatorFee: "Frais opérateur",
+  payment_label: "Moyen de paiement",
+  cancelReason: "Motif d'annulation",
 };
 
-const ORDER_DETAIL_EXCLUDED = new Set(["cost", "profit", "payout", "internal_note", "internalNote"]);
+const ORDER_DETAIL_EXCLUDED = new Set([
+  "cost",
+  "profit",
+  "payout",
+  "internal_note",
+  "internalNote",
+  "userId",
+  "user_id",
+  "service",
+  "isPayoutService",
+  "is_payout_service",
+  "sourceUrl",
+  "source_url",
+  "payment_proof_url",
+]);
 
-/** Itère sur les clés du bloc `details` et traduit les clés techniques en libellés lisibles. */
-export function renderOrderDetails(details: Record<string, unknown> | null | undefined): OrderDetailRow[] {
+type ServiceContext = {
+  isCoupon: boolean;
+  isCrypto: boolean;
+  isUba: boolean;
+  isPaypal: boolean;
+};
+
+function normalizeKey(key: string): string {
+  return key
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[_-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function formatFcfa(value: unknown): string | null {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return null;
+  const formatted = Number.isInteger(num)
+    ? num.toLocaleString("fr-FR")
+    : num.toLocaleString("fr-FR", { maximumFractionDigits: 2 });
+  return `${formatted} FCFA`;
+}
+
+function isEmptyDetailValue(value: unknown): boolean {
+  if (value === null || value === undefined) return true;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed || trimmed === "{}" || trimmed === "[]") return true;
+    if ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
+      try {
+        return isEmptyDetailValue(JSON.parse(trimmed));
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+  if (Array.isArray(value)) return value.length === 0 || value.every(isEmptyDetailValue);
+  if (typeof value === "object") {
+    const entries = Object.values(value as Record<string, unknown>);
+    return entries.length === 0 || entries.every(isEmptyDetailValue);
+  }
+  return false;
+}
+
+/** Parse le champ `items` qu'il soit déjà un tableau ou une chaîne JSON. */
+export function parseOrderItems(rawItems: unknown): Record<string, unknown>[] {
+  if (!rawItems) return [];
+  let source: unknown = rawItems;
+  if (typeof source === "string") {
+    const trimmed = source.trim();
+    if (!trimmed) return [];
+    try {
+      source = JSON.parse(trimmed);
+    } catch {
+      return [];
+    }
+  }
+  const list = Array.isArray(source) ? source : typeof source === "object" && source !== null ? [source] : [];
+  return list
+    .map((entry) => asRecord(entry))
+    .filter((obj) => Object.keys(obj).length > 0);
+}
+
+function detectServiceContext(text: string): ServiceContext {
+  const low = text.toLowerCase();
+  return {
+    isCoupon: /\b(coupon|pcs|transcash|neosurf|paysafecard|cashlib|tonéo|toneo|recharge\s*(pcs|transcash|neosurf)|carte\s*cadeau)\b/i.test(low),
+    isCrypto: /\b(crypto|usdt|usdc|btc|bitcoin|eth|ethereum|trx|tron|bnb|sol|solana|trc20|erc20|bep20|wallet|blockchain)\b/i.test(low),
+    isUba: /\b(uba|carte\s*(visa|mastercard|prépayée|prepayee)|prepaid)\b/i.test(low),
+    isPaypal: /\bpaypal\b/i.test(low),
+  };
+}
+
+function getItemNameLabel(ctx: ServiceContext): string {
+  if (ctx.isCoupon) return "Type de coupon";
+  if (ctx.isCrypto) return "Service crypto";
+  if (ctx.isUba) return "Service carte";
+  if (ctx.isPaypal) return "Service PayPal";
+  return "Type de service";
+}
+
+function mapDetailSegmentKey(rawKey: string, value: string, ctx: ServiceContext): string {
+  const k = normalizeKey(rawKey);
+  if (["code", "code coupon", "code du coupon", "pin", "code pin", "voucher"].includes(k)) {
+    return "Code du coupon";
+  }
+  if (["type", "valeur", "type / valeur", "type/valeur", "montant coupon", "produit"].includes(k)) {
+    return "Type / Valeur";
+  }
+  if (["operateur", "operator", "reseau mobile", "moyen de reception"].includes(k)) {
+    return "Opérateur";
+  }
+  if (["numero", "numero de reception", "telephone", "tel", "phone", "contact"].includes(k)) {
+    if (ctx.isUba && /^[\d\s*-]{12,24}$/.test(value.trim())) return "Numéro de carte";
+    return "Numéro de réception";
+  }
+  if (["nom", "beneficiaire", "nom du beneficiaire", "destinataire"].includes(k)) {
+    return ctx.isUba ? "Nom de la carte" : "Nom du bénéficiaire";
+  }
+  if (["nom carte", "nom de la carte", "nom sur la carte", "titulaire", "card name", "cardholder"].includes(k)) {
+    return "Nom de la carte";
+  }
+  if (["numero carte", "numero de carte", "n° carte", "card number", "carte"].includes(k)) {
+    if (ctx.isUba || /^[\d\s*-]{8,24}$/.test(value.trim())) return "Numéro de carte";
+    return "Type / Valeur";
+  }
+  if (["wallet", "adresse", "adresse wallet", "wallet address", "adresse crypto", "adresse de reception"].includes(k)) {
+    return "Adresse wallet";
+  }
+  if (["reseau", "network", "blockchain", "chaine"].includes(k)) {
+    return "Réseau crypto";
+  }
+  if (["quantite", "qty", "qte"].includes(k)) {
+    return ctx.isCrypto ? "Quantité crypto" : "Quantité";
+  }
+  if (["email", "e mail", "mail", "email paypal", "paypal", "compte paypal"].includes(k)) {
+    return ctx.isPaypal || k.includes("paypal") ? "Email PayPal" : "Email";
+  }
+  if (["hash", "txid", "tx", "reference", "ref"].includes(k)) {
+    return "Référence";
+  }
+  if (["montant", "amount", "somme"].includes(k)) {
+    return "Montant";
+  }
+  return ORDER_DETAIL_LABELS[rawKey] ?? rawKey.trim().replace(/[_-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function isCryptoWalletValue(seg: string, isCrypto: boolean): boolean {
+  if (/\s/.test(seg)) return false;
+  if (/^0x[a-fA-F0-9]{40}$/.test(seg)) return true;
+  if (/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(seg)) return true;
+  if (/^(bc1[a-zA-HJ-NP-Z0-9]{25,62}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})$/.test(seg)) return true;
+  if (isCrypto && /^[1-9A-HJ-NP-Za-km-z]{32,64}$/.test(seg)) return true;
+  return false;
+}
+
+function parseItemDetailsLines(rawDetails: unknown, ctx: ServiceContext): OrderDetailRow[] {
+  if (isEmptyDetailValue(rawDetails)) return [];
+
+  if (typeof rawDetails === "object") {
+    const obj = asRecord(rawDetails);
+    const rows: OrderDetailRow[] = [];
+    for (const [k, v] of Object.entries(obj)) {
+      if (isEmptyDetailValue(v)) continue;
+      const valStr = typeof v === "object" ? JSON.stringify(v) : String(v).trim();
+      rows.push({ label: mapDetailSegmentKey(k, valStr, ctx), value: valStr });
+    }
+    return rows;
+  }
+
+  const text = String(rawDetails).trim();
+  if (!text) return [];
+
+  if ((text.startsWith("{") && text.endsWith("}")) || (text.startsWith("[") && text.endsWith("]"))) {
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && typeof parsed === "object") {
+        return parseItemDetailsLines(parsed, ctx);
+      }
+    } catch {
+      // Continuer comme texte brut structuré
+    }
+  }
+
+  const segments = text
+    .split(/\r?\n|\|/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (segments.length === 0) return [];
+
+  const rows: OrderDetailRow[] = [];
+  let hasStructuredField = false;
+
+  for (const seg of segments) {
+    // Format "Clé : Valeur" (sans couper les URLs http:// ou https://)
+    const kvMatch = seg.match(/^([A-Za-zÀ-ÿ0-9\s/°'()._-]{2,35}?)\s*:\s*(.+)$/);
+    if (kvMatch && !/^https?$/i.test(kvMatch[1].trim())) {
+      const val = kvMatch[2].trim();
+      if (val) {
+        rows.push({ label: mapDetailSegmentKey(kvMatch[1], val, ctx), value: val });
+        hasStructuredField = true;
+      }
+      continue;
+    }
+
+    // Email brut
+    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(seg)) {
+      rows.push({ label: ctx.isPaypal ? "Email PayPal" : "Email", value: seg });
+      hasStructuredField = true;
+      continue;
+    }
+
+    // Adresse wallet crypto brute
+    if (isCryptoWalletValue(seg, ctx.isCrypto)) {
+      rows.push({ label: "Adresse wallet", value: seg });
+      hasStructuredField = true;
+      continue;
+    }
+
+    // Opérateur + numéro (ex: "Express Union +237 123456987") ou numéro seul
+    const opPhoneMatch = seg.match(/^(.*?)\s*(\+?\d[\d\s.-]{6,}\d)$/);
+    if (opPhoneMatch) {
+      const opPart = opPhoneMatch[1].trim();
+      const phonePart = opPhoneMatch[2].trim();
+      if (!opPart && ctx.isUba && !phonePart.startsWith("+") && phonePart.replace(/\D/g, "").length >= 13) {
+        rows.push({ label: "Numéro de carte", value: phonePart });
+      } else {
+        if (opPart) rows.push({ label: "Opérateur", value: opPart });
+        rows.push({ label: "Numéro de réception", value: phonePart });
+      }
+      hasStructuredField = true;
+      continue;
+    }
+
+    // Réseau crypto connu seul
+    if (ctx.isCrypto && /^(TRC20|ERC20|BEP20|BSC|SOL|SOLANA|BTC|BITCOIN|ETH|POLYGON|MATIC|TON|ARBITRUM|OPTIMISM|BASE|AVAX|LN|LIGHTNING)$/i.test(seg)) {
+      rows.push({ label: "Réseau crypto", value: seg.toUpperCase() });
+      hasStructuredField = true;
+      continue;
+    }
+
+    // Segment libre (ex: "PCS Mastercard 150€")
+    const alreadyHasType = rows.some((r) => r.label === "Type / Valeur");
+    rows.push({ label: alreadyHasType ? "Détails" : "Type / Valeur", value: seg });
+  }
+
+  // Si un seul segment brut sans aucune extraction structurée, libeller sobrement "Détails"
+  if (!hasStructuredField && rows.length === 1 && rows[0].label === "Type / Valeur") {
+    rows[0].label = "Détails";
+  }
+
+  return rows;
+}
+
+function formatPaymentDetailsRows(rawPaymentDetails: unknown): OrderDetailRow[] {
+  if (isEmptyDetailValue(rawPaymentDetails)) return [];
+  const obj = asRecord(rawPaymentDetails);
+  if (Object.keys(obj).length === 0) {
+    const str = String(rawPaymentDetails).trim();
+    return str ? [{ label: "Détails de paiement", value: str }] : [];
+  }
+  const rows: OrderDetailRow[] = [];
+  for (const [k, v] of Object.entries(obj)) {
+    if (isEmptyDetailValue(v)) continue;
+    const str = typeof v === "object" ? JSON.stringify(v) : String(v).trim();
+    const label = k === "instructions"
+      ? "Instructions de paiement"
+      : ORDER_DETAIL_LABELS[k] ?? k.replace(/[_-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+    rows.push({ label, value: str });
+  }
+  return rows;
+}
+
+/** Itère sur les clés du bloc `details`, parse les `items` et traduit les champs en libellés lisibles. */
+export function renderOrderDetails(
+  details: Record<string, unknown> | null | undefined,
+  fallbackTotal?: number,
+): OrderDetailRow[] {
   if (!details) return [];
   const rows: OrderDetailRow[] = [];
-  for (const [key, rawValue] of Object.entries(details)) {
-    if (ORDER_DETAIL_EXCLUDED.has(key)) continue;
-    const label = ORDER_DETAIL_LABELS[key] ?? key.replace(/[_-]+/g, " ").replace(/\b\w/g, (char) => char.toUpperCase());
-    if (rawValue === null || rawValue === undefined) continue;
-    const value = typeof rawValue === "object" ? JSON.stringify(rawValue) : String(rawValue);
+  const seen = new Set<string>();
+
+  const pushRow = (label: string, value: string) => {
     const trimmed = value.trim();
-    if (trimmed === "") continue;
+    if (!trimmed) return;
+    const dedupeKey = `${label.toLowerCase()}::${trimmed.toLowerCase()}`;
+    if (seen.has(dedupeKey)) return;
+    seen.add(dedupeKey);
     rows.push({ label, value: trimmed });
+  };
+
+  const parsedItems = parseOrderItems(details.items);
+  const serviceHint = typeof details.service === "string" ? details.service : "";
+
+  for (const item of parsedItems) {
+    const itemName = typeof item.name === "string" ? item.name.trim() : "";
+    const qty = Number(item.qty ?? 1);
+    const safeQty = Number.isFinite(qty) && qty > 0 ? qty : 1;
+    const rawItemDetails = item.details;
+    const ctx = detectServiceContext(`${serviceHint} ${itemName} ${typeof rawItemDetails === "string" ? rawItemDetails : ""}`);
+
+    if (itemName) {
+      pushRow(getItemNameLabel(ctx), safeQty > 1 ? `${itemName} (×${safeQty})` : itemName);
+    }
+
+    for (const detailRow of parseItemDetailsLines(rawItemDetails, ctx)) {
+      pushRow(detailRow.label, detailRow.value);
+    }
+
+    // Champs structurés éventuels directement portés par l'objet item
+    for (const [k, v] of Object.entries(item)) {
+      if (["id", "name", "price", "amount", "qty", "details", "image", "slug", "category"].includes(k)) continue;
+      if (isEmptyDetailValue(v)) continue;
+      const valStr = typeof v === "object" ? JSON.stringify(v) : String(v).trim();
+      pushRow(mapDetailSegmentKey(k, valStr, ctx), valStr);
+    }
+
+    const unitPrice = Number(item.price ?? item.amount ?? 0);
+    const computedAmount = Number.isFinite(unitPrice) && unitPrice > 0
+      ? unitPrice * safeQty
+      : parsedItems.length === 1
+        ? Number(details.serviceTotal ?? details.depositAmount ?? details.total ?? fallbackTotal ?? 0)
+        : 0;
+    if (Number.isFinite(computedAmount) && computedAmount > 0) {
+      const formatted = formatFcfa(computedAmount);
+      if (formatted) pushRow("Montant à envoyer", formatted);
+    }
   }
+
+  for (const [key, rawValue] of Object.entries(details)) {
+    if (ORDER_DETAIL_EXCLUDED.has(key) || key === "items") continue;
+    if (rawValue === null || rawValue === undefined) continue;
+
+    if (key === "paymentDetails" || key === "payment_details") {
+      for (const pdRow of formatPaymentDetailsRows(rawValue)) {
+        pushRow(pdRow.label, pdRow.value);
+      }
+      continue;
+    }
+
+    if (key === "commission") {
+      const num = Number(rawValue);
+      if (!Number.isFinite(num) || num <= 0) continue;
+      const formatted = formatFcfa(num);
+      if (formatted) pushRow("Commission", formatted);
+      continue;
+    }
+
+    if (key === "operatorFee") {
+      const num = Number(rawValue);
+      if (!Number.isFinite(num) || num <= 0) continue;
+      const formatted = formatFcfa(num);
+      if (formatted) pushRow("Frais opérateur", formatted);
+      continue;
+    }
+
+    if (key === "commissionLabel") {
+      if (!(Number(details.commission) > 0)) continue;
+    }
+    if (key === "operatorFeeLabel") {
+      if (!(Number(details.operatorFee) > 0)) continue;
+    }
+
+    if (parsedItems.length > 0 && ["serviceTotal", "depositAmount", "total", "flow"].includes(key)) {
+      continue;
+    }
+
+    if (isEmptyDetailValue(rawValue)) continue;
+
+    if (key === "serviceTotal" || key === "depositAmount") {
+      const formatted = formatFcfa(rawValue);
+      if (formatted) {
+        const label = ORDER_DETAIL_LABELS[key] ?? key;
+        pushRow(label, formatted);
+      }
+      continue;
+    }
+
+    if (key === "flow") {
+      const flowStr = String(rawValue).trim().toLowerCase();
+      const readable = flowStr === "payout"
+        ? "Décaissement (Versement)"
+        : flowStr === "collection"
+          ? "Encaissement (Achat)"
+          : String(rawValue).trim();
+      pushRow("Type de transaction", readable);
+      continue;
+    }
+
+    const label = ORDER_DETAIL_LABELS[key] ?? key.replace(/[_-]+/g, " ").replace(/\b\w/g, (char) => char.toUpperCase());
+    const value = typeof rawValue === "object" ? JSON.stringify(rawValue) : String(rawValue);
+    pushRow(label, value);
+  }
+
   return rows;
 }
 
@@ -159,6 +552,7 @@ function buildTransactionRows(details: Record<string, unknown>): { label: string
 export default function ClientOrderDetailsModal({ order, onClose }: { order: ClientOrderView; onClose: () => void }) {
   const { data: session } = useSession();
   const [card, setCard] = useState<ClientOrderView>(order);
+  const [rawOrder, setRawOrder] = useState<Record<string, unknown> | null>(null);
   const [rawDetails, setRawDetails] = useState<Record<string, unknown> | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
@@ -181,6 +575,7 @@ export default function ClientOrderDetailsModal({ order, onClose }: { order: Cli
         (row) => String(((row ?? {}) as Record<string, unknown>).id ?? "").toLowerCase() === order.orderId.toLowerCase(),
       ) as Record<string, unknown> | undefined;
       if (!found) throw new Error("not_found");
+      setRawOrder(found);
       const next = toClientOrder(found);
       setCard(next);
       const d = (found.details ?? null) as Record<string, unknown> | null;
@@ -199,7 +594,29 @@ export default function ClientOrderDetailsModal({ order, onClose }: { order: Cli
 
   const details = rawDetails && Object.keys(rawDetails).length > 0 ? rawDetails : asRecord(card.details);
   const badge = STATUS_BADGE[card.status];
-  const txRows = renderOrderDetails(details);
+  const presented = presentTransaction(
+    rawOrder
+      ? {
+          id: String(rawOrder.id ?? card.orderId),
+          summary: typeof rawOrder.summary === "string" ? rawOrder.summary : card.service,
+          total: typeof rawOrder.total === "number" || typeof rawOrder.total === "string" ? rawOrder.total : card.amount,
+          payment_method: typeof rawOrder.payment_method === "string" ? rawOrder.payment_method : undefined,
+          client_name: typeof rawOrder.client_name === "string" ? rawOrder.client_name : card.clientName,
+          client_email: typeof rawOrder.client_email === "string" ? rawOrder.client_email : card.clientEmail,
+          client_phone: typeof rawOrder.client_phone === "string" ? rawOrder.client_phone : card.clientPhone,
+          details,
+        }
+      : {
+          id: card.orderId,
+          summary: card.service,
+          total: card.amount,
+          client_name: card.clientName,
+          client_email: card.clientEmail,
+          client_phone: card.clientPhone,
+          details,
+        },
+    "client",
+  );
   const waUrl = `https://wa.me/${CONTACT.whatsapp.replace(/\D/g, "")}?text=${encodeURIComponent(
     `Bonjour Chreol Empire, je suis le client et je souhaite le suivi de ma commande de référence ${card.id} (statut : ${badge.label}). Merci.`,
   )}`;
@@ -286,21 +703,7 @@ export default function ClientOrderDetailsModal({ order, onClose }: { order: Cli
           </p>
         )}
 
-        <section className="mt-5 rounded-2xl border border-white/10 bg-[#111111] p-4">
-          <p className="text-xs font-black uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>Détails de la transaction</p>
-          {txRows.length > 0 ? (
-            <ul className="mt-3 flex flex-col gap-2">
-              {txRows.map((row, i) => (
-                <li key={`${row.label}-${i}`} className="flex items-start justify-between gap-3 text-sm">
-                  <span style={{ color: "var(--text-muted)" }}>{row.label}</span>
-                  <span className="text-right font-bold text-white break-words" style={{ fontVariantNumeric: "tabular-nums" }}>{row.value}</span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="mt-3 text-sm text-white/60">Aucun détail transaction disponible.</p>
-          )}
-        </section>
+        <TransactionReceipt presented={presented} />
 
         {error && <p className="mt-3 text-xs" style={{ color: "#EF4444" }}>{error}</p>}
 

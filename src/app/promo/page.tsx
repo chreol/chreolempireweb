@@ -284,14 +284,16 @@ export default function PromoPage() {
                   style={{ background: "var(--bg-card)", border: "1px solid var(--border-strong)" }}
                 >
                   <div className="relative h-36">
-                    <Image
-                      src={card.image}
-                      alt={card.name}
-                      fill
-                      sizes="(max-width: 640px) 100vw, 320px"
-                      className="object-cover outline outline-1 -outline-offset-1 outline-white/10"
-                      unoptimized
-                    />
+                    {card.image && (
+                      <Image
+                        src={card.image}
+                        alt={card.name}
+                        fill
+                        sizes="(max-width: 640px) 100vw, 320px"
+                        className="object-cover outline outline-1 -outline-offset-1 outline-white/10"
+                        unoptimized
+                      />
+                    )}
                     <span className="absolute left-3 top-3 rounded-full px-2.5 py-1 text-[11px] font-black" style={{ background: "var(--gold)", color: "#0A0A0A" }}>
                       🔥 PROMO
                     </span>

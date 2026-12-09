@@ -101,13 +101,15 @@ function WheelCard({
               : "0 0 0 1px rgba(255,255,255,0.12)",
           }}
         >
-          <Image
-            src={service.image}
-            alt=""
-            fill
-            unoptimized
-            className="object-cover outline outline-1 -outline-offset-1 outline-white/10"
-          />
+          {service.image && (
+            <Image
+              src={service.image}
+              alt=""
+              fill
+              unoptimized
+              className="object-cover outline outline-1 -outline-offset-1 outline-white/10"
+            />
+          )}
           <span className="absolute inset-0 bg-black/35" />
         </span>
         <span className={`text-center text-[10px] font-black leading-tight sm:text-xs ${active ? "text-[var(--gold)]" : "text-white"}`}>

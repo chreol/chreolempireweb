@@ -67,7 +67,7 @@ const OPERATORS = [
     merchantName: MTN_MONEY.accountName,
     ussdFn:     (amount: number) => `Transfert GIMAC ${amount.toLocaleString("fr-FR")} FCFA`,
     pin:        4,
-    image:      "",
+    image:      IMAGES.gimac,
     type:       "Transfert CEMAC",
     available:  true,
   },

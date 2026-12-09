@@ -87,7 +87,7 @@ const OPERATORS: readonly OperatorConfig[] = [
     type:         "Transfert CEMAC",
     ussdFn:       (amount: number) => `Transfert GIMAC vers le Cameroun : ${amount.toLocaleString("fr-FR")} FCFA`,
     pin:          4,
-    image:        "",
+    image:        IMAGES.gimac,
   },
   {
     id:           "paypal",
