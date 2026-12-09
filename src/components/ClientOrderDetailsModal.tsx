@@ -19,12 +19,15 @@ export type ClientOrderView = {
   status: ClientOrderStatusValue;
   invoice: boolean;
   cancelReason: string;
+  clientName?: string;
+  clientEmail?: string;
+  clientPhone?: string;
 };
 
-const STATUS_BADGE: Record<ClientOrderStatusValue, { label: string; bg: string; border: string; color: string }> = {
-  pending: { label: "En attente", bg: "#1A1500", border: "#C9A84C44", color: "#C9A84C" },
-  completed: { label: "Livrée", bg: "#0D1A0F", border: "#25D36644", color: "#25D366" },
-  cancelled: { label: "Annulée", bg: "#1A0A0A", border: "#EF444444", color: "#EF4444" },
+const STATUS_BADGE: Record<ClientOrderStatusValue, { label: string; emoji: string; bg: string; border: string; color: string }> = {
+  pending: { label: "En attente", emoji: "🟠", bg: "#1A1500", border: "#C9A84C44", color: "#C9A84C" },
+  completed: { label: "Livrée", emoji: "🟢", bg: "#0D1A0F", border: "#25D36644", color: "#25D366" },
+  cancelled: { label: "Annulée", emoji: "🔴", bg: "#1A0A0A", border: "#EF444444", color: "#EF4444" },
 };
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -54,6 +57,9 @@ function toClientOrder(row: Record<string, unknown>): ClientOrderView {
     status: mapped,
     invoice: canDownloadInvoice(String(row.status ?? ""), String(row.payment_status ?? "")),
     cancelReason: String(details?.cancelReason ?? ""),
+    clientName: String(row.client_name ?? "") || undefined,
+    clientEmail: String(row.client_email ?? "") || undefined,
+    clientPhone: String(row.client_phone ?? "") || undefined,
   };
 }
 
@@ -187,6 +193,7 @@ export default function ClientOrderDetailsModal({ order, onClose }: { order: Cli
           <div>
             <p className="text-xs font-black uppercase tracking-wider" style={{ color: "var(--gold)" }}>Historique commande</p>
             <h3 className="mt-1 text-xl font-black text-white">Commande #{card.id}</h3>
+            <p className="mt-1 text-xs font-semibold text-white/55">Date : {card.date ? formatDate(card.date) : "—"}</p>
           </div>
           <button
             type="button"
@@ -200,7 +207,7 @@ export default function ClientOrderDetailsModal({ order, onClose }: { order: Cli
 
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <span className="rounded-full px-3 py-1 text-[10px] font-black" style={{ background: badge.bg, border: `1px solid ${badge.border}`, color: badge.color }}>
-            {badge.label}
+            {badge.emoji} {badge.label}
           </span>
         </div>
 
@@ -220,6 +227,18 @@ export default function ClientOrderDetailsModal({ order, onClose }: { order: Cli
           <div className="flex justify-between gap-3 text-sm">
             <dt style={{ color: "var(--text-muted)" }}>Montant total</dt>
             <dd className="text-right font-black tabular-nums" style={{ color: "var(--gold)" }}>{card.amount.toLocaleString("fr-FR")} FCFA</dd>
+          </div>
+          <div className="flex justify-between gap-3 text-sm">
+            <dt style={{ color: "var(--text-muted)" }}>Nom</dt>
+            <dd className="text-right font-bold text-white">{card.clientName || "—"}</dd>
+          </div>
+          <div className="flex justify-between gap-3 text-sm">
+            <dt style={{ color: "var(--text-muted)" }}>Email</dt>
+            <dd className="text-right font-bold text-white break-all">{card.clientEmail || "—"}</dd>
+          </div>
+          <div className="flex justify-between gap-3 text-sm">
+            <dt style={{ color: "var(--text-muted)" }}>Téléphone</dt>
+            <dd className="text-right font-bold text-white">{card.clientPhone || "—"}</dd>
           </div>
         </dl>
 
