@@ -32,18 +32,22 @@ export default function PaymentProofField({
   onFile: (file: File | null) => void;
 }) {
   return (
-    <label className="flex flex-col gap-1.5 text-xs font-bold" style={{ color: "var(--text-muted)" }}>
-      CAPTURE DU PAIEMENT *
-      <input
-        type="file"
-        accept="image/jpeg,image/png,image/webp,image/gif"
-        required
-        onChange={(event) => onFile(event.target.files?.[0] ?? null)}
-        className="min-h-11 w-full rounded-xl px-3 py-2 text-sm font-normal text-white"
-        style={{ background: "#0C0C0C", boxShadow: error ? "0 0 0 1px #EF4444" : "0 0 0 1px rgba(255,255,255,0.08)" }}
-      />
+    <div className="flex flex-col gap-1.5 text-xs font-bold" style={{ color: "var(--text-muted)" }}>
+      <label className="flex flex-col gap-1.5">
+        <span>PREUVE DE PAIEMENT (OPTIONNELLE)</span>
+        <input
+          type="file"
+          accept="image/jpeg,image/png,image/webp,image/gif"
+          onChange={(event) => onFile(event.target.files?.[0] ?? null)}
+          className="min-h-11 w-full rounded-xl px-3 py-2 text-sm font-normal text-white"
+          style={{ background: "#0C0C0C", boxShadow: error ? "0 0 0 1px #EF4444" : "0 0 0 1px rgba(255,255,255,0.08)" }}
+        />
+      </label>
+      <span className="font-normal text-[11px]" style={{ color: "var(--text-secondary)" }}>
+        Joignez votre capture maintenant si vous l&apos;avez, sinon vous pourrez l&apos;envoyer sur WhatsApp ou depuis l&apos;historique.
+      </span>
       {fileName ? <span className="font-normal text-white/70">{fileName}</span> : null}
       {error ? <span className="font-bold text-red-300">{error}</span> : null}
-    </label>
+    </div>
   );
 }

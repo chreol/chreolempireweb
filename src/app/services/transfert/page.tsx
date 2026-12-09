@@ -7,6 +7,8 @@ import { CONTACT, IWOPAY_SCOPE, MTN_MONEY } from '@/lib/services';
 import { useToast } from "@/components/Toast";
 import TransferRatesModal from '@/components/TransferRatesModal';
 import faq from '@/data/transfert-faq.json';
+import PhoneVerifyNotice from "@/components/PhoneVerifyNotice";
+import { useAccountContact } from "@/lib/useAccountContact";
 
 export default function TransfertPage() {
   const { showToast } = useToast();
@@ -152,9 +154,42 @@ export default function TransfertPage() {
 
 function TransferForm() {
   const { showToast } = useToast();
+  const {
+    authenticated,
+    accountName,
+    accountEmail,
+    accountPhone,
+    profileSaving,
+    persistContact,
+  } = useAccountContact();
   const [loading, setLoading] = useState(false);
+  const [syncProfile, setSyncProfile] = useState(true);
+  const [profileSavedToast, setProfileSavedToast] = useState(false);
   const emptyForm = { name: "", email: "", phone: "", senderCountry: "Cameroun", paymentNetwork: "Crypto USDT", beneficiaryName: "", beneficiaryNetwork: "MTN", beneficiaryNumber: "", amount: "", destination: "Cameroun", payment: "Crypto USDT", notes: "", sourceUrl: typeof window !== 'undefined' ? window.location.href : '' };
-  const [form, setForm] = useState(emptyForm);
+  const [overrides, setOverrides] = useState<Partial<typeof emptyForm>>({});
+  const form = {
+    ...emptyForm,
+    ...overrides,
+    name: overrides.name ?? accountName,
+    email: overrides.email ?? accountEmail,
+    phone: overrides.phone ?? accountPhone,
+  };
+  const setForm = (updater: Partial<typeof emptyForm> | ((prev: typeof emptyForm) => typeof emptyForm)) => {
+    if (typeof updater === "function") {
+      setOverrides((prev) => {
+        const current = {
+          ...emptyForm,
+          ...prev,
+          name: prev.name ?? accountName,
+          email: prev.email ?? accountEmail,
+          phone: prev.phone ?? accountPhone,
+        };
+        return updater(current);
+      });
+    } else {
+      setOverrides(updater);
+    }
+  };
   const [errors, setErrors] = useState<Record<string,string>>({});
   const [touched, setTouched] = useState<Record<string,boolean>>({});
   const [submitAttempted, setSubmitAttempted] = useState(false);
@@ -219,6 +254,7 @@ function TransferForm() {
       const waLink = `https://wa.me/${waAdmin}?text=${encodeURIComponent(msg)}`;
       // open WhatsApp first (user gesture)
       window.open(waLink, '_blank');
+      void persistContact({ name: form.name, email: form.email, phone: form.phone, syncProfile });
 
       // Submit request to server
       const res = await fetch('/api/transfert-request', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) });
@@ -273,6 +309,24 @@ function TransferForm() {
         <div>
           <input name="phone" value={form.phone} onChange={onChange} onBlur={() => onBlurField('phone')} placeholder="Téléphone (ex: +237 6XX XX XX XX)" className={inputClass('phone')} />
           {errors.phone && (touched.phone || submitAttempted) ? <p className="text-xs text-red-500 mt-1">{errors.phone}</p> : null}
+          <PhoneVerifyNotice
+            currentPhone={form.phone}
+            accountPhone={accountPhone}
+            authenticated={authenticated}
+            syncToProfile={syncProfile}
+            onSyncToProfileChange={setSyncProfile}
+            saving={profileSaving}
+            savedFeedback={profileSavedToast}
+            onSaveNow={() => {
+              if (!form.phone.trim()) return;
+              void persistContact({ name: form.name, email: form.email, phone: form.phone, syncProfile: true }).then((ok) => {
+                if (ok) {
+                  setProfileSavedToast(true);
+                  setTimeout(() => setProfileSavedToast(false), 3000);
+                }
+              });
+            }}
+          />
         </div>
         <div>
           <select name="senderCountry" value={form.senderCountry} onChange={onChange} onBlur={() => onBlurField('senderCountry')} className={inputClass('senderCountry')} style={{ background: 'var(--bg-card)', color: 'var(--text-primary)', borderColor: 'var(--border)' }}>

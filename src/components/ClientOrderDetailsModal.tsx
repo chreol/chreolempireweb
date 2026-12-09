@@ -558,12 +558,14 @@ export default function ClientOrderDetailsModal({ order, onClose }: { order: Cli
   const [error, setError] = useState("");
 
   const fetchFresh = useCallback(async () => {
+    if (!order.orderId) return;
+    const sessionUser = session?.user as { id?: string; email?: string | null } | null | undefined;
+    const sessionUserId = sessionUser?.id?.trim() ?? "";
+    const sessionEmail = sessionUser?.email?.toLowerCase().trim() ?? "";
+    if (!sessionUserId && !sessionEmail) return;
     setRefreshing(true);
     setError("");
     try {
-      const sessionUser = session?.user as { id?: string; email?: string | null } | null | undefined;
-      const sessionUserId = sessionUser?.id?.trim() ?? "";
-      const sessionEmail = sessionUser?.email?.toLowerCase().trim() ?? "";
       const params = new URLSearchParams();
       if (sessionEmail) params.set("email", sessionEmail);
       if (sessionUserId) params.set("userId", sessionUserId);
@@ -574,7 +576,7 @@ export default function ClientOrderDetailsModal({ order, onClose }: { order: Cli
       const found = (Array.isArray(rows) ? rows : []).find(
         (row) => String(((row ?? {}) as Record<string, unknown>).id ?? "").toLowerCase() === order.orderId.toLowerCase(),
       ) as Record<string, unknown> | undefined;
-      if (!found) throw new Error("not_found");
+      if (!found) return;
       setRawOrder(found);
       const next = toClientOrder(found);
       setCard(next);
@@ -585,12 +587,39 @@ export default function ClientOrderDetailsModal({ order, onClose }: { order: Cli
     } finally {
       setRefreshing(false);
     }
-  }, [order.orderId, order, session]);
+  }, [order.orderId, session]);
 
   useEffect(() => {
-    void fetchFresh();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [order.orderId]);
+    const sessionUser = session?.user as { id?: string; email?: string | null } | null | undefined;
+    const sessionUserId = sessionUser?.id?.trim() ?? "";
+    const sessionEmail = sessionUser?.email?.toLowerCase().trim() ?? "";
+    if (!order.orderId || (!sessionUserId && !sessionEmail)) return;
+    let cancelled = false;
+    const params = new URLSearchParams();
+    if (sessionEmail) params.set("email", sessionEmail);
+    if (sessionUserId) params.set("userId", sessionUserId);
+    const qs = params.toString();
+    fetch(`/api/orders${qs ? `?${qs}` : ""}`, { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error("refresh_failed"))))
+      .then((rows: unknown[]) => {
+        if (cancelled) return;
+        const found = (Array.isArray(rows) ? rows : []).find(
+          (row) => String(((row ?? {}) as Record<string, unknown>).id ?? "").toLowerCase() === order.orderId.toLowerCase(),
+        ) as Record<string, unknown> | undefined;
+        if (!found) return;
+        setRawOrder(found);
+        setCard(toClientOrder(found));
+        const d = (found.details ?? null) as Record<string, unknown> | null;
+        setRawDetails(d && typeof d === "object" ? d : null);
+        setError("");
+      })
+      .catch(() => {
+        if (!cancelled) setError("Impossible de rafraîchir le statut. Veuillez réessayer.");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [order.orderId, session]);
 
   const details = rawDetails && Object.keys(rawDetails).length > 0 ? rawDetails : asRecord(card.details);
   const badge = STATUS_BADGE[card.status];
@@ -666,36 +695,39 @@ export default function ClientOrderDetailsModal({ order, onClose }: { order: Cli
           </span>
         </div>
 
-        <dl className="mt-5 flex flex-col gap-2 rounded-2xl border border-white/10 bg-[#111111] p-4">
-          <div className="flex justify-between gap-3 text-sm">
-            <dt style={{ color: "var(--text-muted)" }}>Référence</dt>
-            <dd className="text-right font-bold text-white break-all">{card.id}</dd>
-          </div>
-          <div className="flex justify-between gap-3 text-sm">
-            <dt style={{ color: "var(--text-muted)" }}>Service</dt>
-            <dd className="text-right font-bold text-white">{card.service}</dd>
-          </div>
-          <div className="flex justify-between gap-3 text-sm">
-            <dt style={{ color: "var(--text-muted)" }}>Date</dt>
-            <dd className="text-right font-bold text-white">{card.date ? formatDate(card.date) : "—"}</dd>
-          </div>
-          <div className="flex justify-between gap-3 text-sm">
-            <dt style={{ color: "var(--text-muted)" }}>Montant total</dt>
-            <dd className="text-right font-black tabular-nums" style={{ color: "var(--gold)" }}>{card.amount.toLocaleString("fr-FR")} FCFA</dd>
-          </div>
-          <div className="flex justify-between gap-3 text-sm">
-            <dt style={{ color: "var(--text-muted)" }}>Nom</dt>
-            <dd className="text-right font-bold text-white">{card.clientName || "—"}</dd>
-          </div>
-          <div className="flex justify-between gap-3 text-sm">
-            <dt style={{ color: "var(--text-muted)" }}>Email</dt>
-            <dd className="text-right font-bold text-white break-all">{card.clientEmail || "—"}</dd>
-          </div>
-          <div className="flex justify-between gap-3 text-sm">
-            <dt style={{ color: "var(--text-muted)" }}>Téléphone</dt>
-            <dd className="text-right font-bold text-white">{card.clientPhone || "—"}</dd>
-          </div>
-        </dl>
+        <section className="mt-5 rounded-2xl border border-white/10 bg-[#111111] p-4">
+          <p className="text-xs font-black uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+            Informations Générales
+          </p>
+          <dl className="mt-3 flex flex-col gap-2">
+            <div className="flex justify-between gap-3 text-sm">
+              <dt style={{ color: "var(--text-muted)" }}>Date</dt>
+              <dd className="text-right font-bold text-white">{card.date ? formatDate(card.date) : "—"}</dd>
+            </div>
+            <div className="flex justify-between gap-3 text-sm">
+              <dt style={{ color: "var(--text-muted)" }}>Référence</dt>
+              <dd className="text-right font-bold text-white break-all">{card.id}</dd>
+            </div>
+            <div className="flex justify-between gap-3 text-sm">
+              <dt style={{ color: "var(--text-muted)" }}>Service</dt>
+              <dd className="text-right font-bold text-white">{presented.serviceTitle}</dd>
+            </div>
+            {presented.valueLabel && (
+              <div className="flex justify-between gap-3 text-sm">
+                <dt style={{ color: "var(--text-muted)" }}>Valeur</dt>
+                <dd className="text-right font-bold text-white tabular-nums">{presented.valueLabel}</dd>
+              </div>
+            )}
+            <div className="flex justify-between gap-3 text-sm">
+              <dt style={{ color: "var(--text-muted)" }}>Email du client</dt>
+              <dd className="text-right font-bold text-white break-all">{card.clientEmail || "—"}</dd>
+            </div>
+            <div className="flex justify-between gap-3 text-sm">
+              <dt style={{ color: "var(--text-muted)" }}>Téléphone</dt>
+              <dd className="text-right font-bold text-white">{card.clientPhone || "—"}</dd>
+            </div>
+          </dl>
+        </section>
 
         {card.status === "cancelled" && (
           <p className="mt-3 rounded-xl border border-red-500/30 bg-red-950/40 px-3 py-2 text-xs font-bold text-red-300">

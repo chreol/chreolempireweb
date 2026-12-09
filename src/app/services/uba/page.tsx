@@ -1,14 +1,14 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
-import { useSession } from "next-auth/react";
 import Image from "next/image";
 import { track } from "@vercel/analytics";
 import { motion, AnimatePresence } from "framer-motion";
-import { UBA_CARDS, UBA_RECHARGE_FEES, IMAGES } from "@/lib/services";
-import { saveClientInfo } from "@/lib/clientInfo";
-import USSDOrderFlow, { type PaymentChoice } from "@/components/USSDOrderFlow";
-import PaymentMethodSelector, { resolvePaymentMethod } from "@/components/PaymentMethodSelector";
+import { UBA_CARDS, UBA_RECHARGE_FEES, IMAGES, collectionFee, collectionFeeLabel } from "@/lib/services";
+import WAPopover from "@/components/WAPopover";
+import PaymentMethodSelector, { PAYMENT_LABELS, resolvePaymentMethod } from "@/components/PaymentMethodSelector";
+import OrderSuccessModal from "@/components/checkout/OrderSuccessModal";
+import { submitDirectOrder } from "@/lib/directOrder";
 import RelatedServices from "@/components/RelatedServices";
 import { useCart } from "@/contexts/CartContext";
 import { useHistory } from "@/contexts/HistoryContext";
@@ -18,6 +18,8 @@ import FAQ from "@/components/FAQ";
 import StepGuide from "@/components/StepGuide";
 import { Field } from "@/components/FormField";
 import { makeId } from "@/lib/uid";
+import PhoneVerifyNotice from "@/components/PhoneVerifyNotice";
+import { useAccountContact } from "@/lib/useAccountContact";
 
 // FAQ en français pour le JSON-LD SEO
 const FAQ_FR = [
@@ -41,8 +43,16 @@ function calcFee(amount: number) {
 
 export default function UBAPage() {
   useEffect(() => { track("service_view", { service: "uba" }); }, []);
-  const { data: session } = useSession();
-  const sessionUserId = (session?.user as { id?: string } | undefined)?.id?.trim() || null;
+  const {
+    authenticated,
+    sessionUserId,
+    accountName,
+    accountEmail,
+    accountPhone,
+    accountLocalPhone,
+    profileSaving,
+    persistContact,
+  } = useAccountContact();
   const { addItem } = useCart();
   const { addEntry } = useHistory();
   const { t } = useLanguage();
@@ -71,11 +81,17 @@ export default function UBAPage() {
   const orderIdRef = useRef("");
   const [mode, setMode]         = useState<"buy" | "recharge">("recharge");
   const [payOp, setPayOp]       = useState<string | null>(null);
+  const [payLine, setPayLine]   = useState("");
+  const [proofFile, setProofFile] = useState<File | null>(null);
+  const [showModal, setShowModal] = useState(false);
+  const [submittedOrderId, setSubmittedOrderId] = useState<string | null>(null);
+  const [syncProfile, setSyncProfile] = useState(true);
+  const [profileSavedToast, setProfileSavedToast] = useState(false);
 
   /* ── Buy mode ── */
   const [selectedSeg, setSelectedSeg] = useState<string | null>(null);
-  const [buyName, setBuyName]         = useState("");
-  const [buyPhone, setBuyPhone]       = useState("");
+  const [buyNameInput, setBuyNameInput] = useState<string | null>(null);
+  const [buyPhoneInput, setBuyPhoneInput] = useState<string | null>(null);
   const [buyAccepted, setBuyAccepted] = useState(false);
   const [buyErrors, setBuyErrors]     = useState<Record<string, string>>({});
 
@@ -83,11 +99,25 @@ export default function UBAPage() {
   const [card6, setCard6]       = useState("");
   const [card4, setCard4]       = useState("");
   const [clientId, setClientId] = useState("");
-  const [fullName, setFullName] = useState("");
-  const [phone, setPhone]       = useState("");
-  const [email, setEmail]       = useState("");
+  const [fullNameInput, setFullNameInput] = useState<string | null>(null);
+  const [phoneInput, setPhoneInput] = useState<string | null>(null);
+  const [emailInput, setEmailInput] = useState<string | null>(null);
   const [amount, setAmount]     = useState("");
   const [errors, setErrors]     = useState<Record<string, string>>({});
+
+  const defaultLocal9 = accountLocalPhone.slice(0, 9);
+  const buyName = buyNameInput ?? accountName;
+  const buyPhone = buyPhoneInput ?? defaultLocal9;
+  const fullName = fullNameInput ?? accountName;
+  const phone = phoneInput ?? defaultLocal9;
+  const email = emailInput ?? accountEmail;
+  const activeUbaPhone = mode === "buy" ? buyPhone : phone;
+  const currentComposedPhone = activeUbaPhone.trim() ? `+237${activeUbaPhone.replace(/\D/g, "")}` : "";
+  const setBuyName = (val: string) => setBuyNameInput(val);
+  const setBuyPhone = (val: string) => setBuyPhoneInput(val);
+  const setFullName = (val: string) => setFullNameInput(val);
+  const setPhone = (val: string) => setPhoneInput(val);
+  const setEmail = (val: string) => setEmailInput(val);
 
   /* ── Refs for auto-advance ── */
   const refCard4    = useRef<HTMLInputElement>(null);
@@ -115,7 +145,7 @@ export default function UBAPage() {
 
   function handleBuyAddToCart() {
     if (!validateBuy()) { showToast(t("err.fix"), "error"); return; }
-    saveClientInfo({ name: buyName, phone: buyPhone });
+    void persistContact({ name: buyName, email, phone: `+237${buyPhone.replace(/\D/g, "")}`, syncProfile });
     const card = UBA_CARDS.find(c => c.segment === selectedSeg)!;
     addItem({
       id: `uba-buy-${Date.now()}`,
@@ -136,7 +166,7 @@ export default function UBAPage() {
   }
 
   /* ── Recharge validation ── */
-  function validate() {
+  function validate(requirePayOp = false) {
     const e: Record<string, string> = {};
     if (card6.length !== 6)                             e.card6    = t("u.card6_err");
     if (card4.length !== 4)                             e.card4    = t("u.card4_err");
@@ -146,19 +176,20 @@ export default function UBAPage() {
     if (phD.length < 9) e.phone = t("err.phone_invalid");
     if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) e.email = t("err.email_valid");
     if (!amount || numAmount < 1500 || numAmount > 500000) e.amount = t("u.amount_err");
+    if (requirePayOp && (!payOp || !PAYMENT_LABELS[payOp])) e.payOp = "Opérateur de paiement requis";
     setErrors(e);
     return Object.keys(e).length === 0;
   }
 
   function buildRechargeMsgPlain() {
     const ref = orderIdRef.current ? ` — Réf #${orderIdRef.current.slice(-8).toUpperCase()}` : "";
-    const pay = payOp ? `\nPaiement : ${resolvePaymentMethod(payOp)}` : "";
+    const pay = payOp ? `\nPaiement : ${resolvePaymentMethod(payOp)}${payLine ? `\n${payLine}` : ""}` : "";
     return `💳 RECHARGE UBA${ref}\nCarte : ${card6}••••••${card4}\nClient ID : ${clientId}\n${fullName ? `Nom : ${fullName}\n` : ""}Téléphone : +237 ${phone}\nMontant : ${numAmount.toLocaleString("fr-FR")} FCFA\nFrais : ${fee.toLocaleString("fr-FR")} FCFA\nTotal à payer : ${total.toLocaleString("fr-FR")} FCFA${pay}`;
   }
 
   function handleAddToCart() {
     if (!validate()) { showToast(t("err.fix"), "error"); return; }
-    saveClientInfo({ name: fullName, email, phone });
+    void persistContact({ name: fullName || accountName, email, phone: `+237${phone.replace(/\D/g, "")}`, syncProfile });
     addItem({
       id: makeId("uba-recharge"),
       cardName: "UBA Cameroun — Recharge",
@@ -177,27 +208,26 @@ export default function UBAPage() {
     showToast(t("u.added_recharge"), "success");
   }
 
-  function handleRechargeBeforeOpen() {
-    const ok = validate();
-    if (!ok) { showToast(t("err.fix"), "error"); return false; }
-    return true;
-  }
-
-  function notifyRecharge(choice: PaymentChoice) {
-    const id = orderIdRef.current || `uba-recharge-${Date.now()}`;
+  async function notifyRecharge() {
+    const selectedOpId = payOp ?? "";
+    const methodLabel = PAYMENT_LABELS[selectedOpId] ?? "Via WhatsApp";
+    const id = orderIdRef.current || makeId("uba-recharge");
     orderIdRef.current = id;
-    const paysByMomo = choice.id === "mtn" || choice.id === "orange";
-    fetch("/api/notify-order", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        orderId: id,
+    setSubmittedOrderId(id);
+    const paysByMomo = selectedOpId === "mtn" || selectedOpId === "orange";
+    const opFee = collectionFee(total, selectedOpId);
+    const resolvedName = fullName || accountName || email.split("@")[0];
+    void persistContact({ name: resolvedName, email, phone: `+237${phone.replace(/\D/g, "")}`, syncProfile });
+    const res = await submitDirectOrder({
+      orderId: id,
+      proofFile,
+      payload: {
         userId: sessionUserId,
-        clientName: fullName || email.split("@")[0],
+        clientName: resolvedName,
         clientEmail: email,
         clientPhone: phone,
-        paymentMethod: choice.label,
-        collectionOperator: paysByMomo ? choice.id : undefined,
+        paymentMethod: methodLabel,
+        collectionOperator: paysByMomo ? selectedOpId : undefined,
         items: [{
           name: "UBA Cameroun — Recharge",
           qty: 1,
@@ -205,15 +235,21 @@ export default function UBAPage() {
           amount: `${numAmount.toLocaleString("fr-FR")} FCFA + ${fee.toLocaleString("fr-FR")} FCFA frais`,
           details: `Carte : ${card6}••••••${card4} | Client ID : ${clientId}${fullName ? ` | Nom : ${fullName}` : ""} | +237 ${phone}`,
         }],
-        total,
+        total: total + opFee,
+        serviceTotal: total,
+        operatorFee: opFee > 0 ? opFee : undefined,
+        operatorFeeLabel: opFee > 0 ? collectionFeeLabel(selectedOpId) : undefined,
         commission: fee,
         commissionLabel: "Frais de recharge UBA",
         card_masked: card6 ? `${card6}••••••${card4}` : undefined,
         client_id: clientId || undefined,
         beneficiary_name: fullName || undefined,
         sourceUrl: window.location.href,
-      }),
-    }).catch(() => {});
+      },
+    });
+    if (!res.ok && res.error) {
+      showToast(res.error, "error");
+    }
   }
 
   const inputCls  = "w-full px-4 py-3 rounded-2xl text-sm outline-none";
@@ -371,6 +407,24 @@ export default function UBAPage() {
                       style={{ color: "var(--text-primary)" }}
                     />
                   </div>
+                  <PhoneVerifyNotice
+                    currentPhone={currentComposedPhone}
+                    accountPhone={accountPhone}
+                    authenticated={authenticated}
+                    syncToProfile={syncProfile}
+                    onSyncToProfileChange={setSyncProfile}
+                    saving={profileSaving}
+                    savedFeedback={profileSavedToast}
+                    onSaveNow={() => {
+                      if (!currentComposedPhone) return;
+                      void persistContact({ name: buyName || accountName, email, phone: currentComposedPhone, syncProfile: true }).then((ok) => {
+                        if (ok) {
+                          setProfileSavedToast(true);
+                          setTimeout(() => setProfileSavedToast(false), 3000);
+                        }
+                      });
+                    }}
+                  />
                 </Field>
 
                 <label className="flex items-start gap-3 cursor-pointer">
@@ -496,6 +550,24 @@ export default function UBAPage() {
                   style={{ color: "var(--text-primary)" }}
                 />
               </div>
+              <PhoneVerifyNotice
+                currentPhone={currentComposedPhone}
+                accountPhone={accountPhone}
+                authenticated={authenticated}
+                syncToProfile={syncProfile}
+                onSyncToProfileChange={setSyncProfile}
+                saving={profileSaving}
+                savedFeedback={profileSavedToast}
+                onSaveNow={() => {
+                  if (!currentComposedPhone) return;
+                  void persistContact({ name: fullName || accountName, email, phone: currentComposedPhone, syncProfile: true }).then((ok) => {
+                    if (ok) {
+                      setProfileSavedToast(true);
+                      setTimeout(() => setProfileSavedToast(false), 3000);
+                    }
+                  });
+                }}
+              />
             </Field>
 
             <Field label={t("f.email")} error={errors.email}>
@@ -568,8 +640,18 @@ export default function UBAPage() {
               </div>
             </details>
 
-            {/* Mode de paiement préféré (optionnel) */}
-            <PaymentMethodSelector value={payOp} onChange={setPayOp} />
+            {/* Moyen de paiement inline */}
+            <PaymentMethodSelector
+              value={payOp}
+              onChange={(opId) => { setPayOp(opId); setErrors(p => ({ ...p, payOp: "" })); }}
+              amount={total}
+              motif="UBA Cameroun — Recharge"
+              required
+              error={errors.payOp}
+              proofFile={proofFile}
+              onProofFile={setProofFile}
+              onInstructionLine={setPayLine}
+            />
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="sm:col-span-2 flex flex-col gap-2">
@@ -580,18 +662,22 @@ export default function UBAPage() {
                 >
                   🛒 Ajouter au panier
                 </button>
-                <USSDOrderFlow getOrderId={() => orderIdRef.current}
-                  total={total}
+                <WAPopover
+                  onBeforeOpen={() => {
+                    const ok = validate(true);
+                    if (!ok) { showToast(t("err.fix"), "error"); return false; }
+                    void notifyRecharge();
+                    return true;
+                  }}
+                  onAfterSend={() => setShowModal(true)}
                   getMsg={buildRechargeMsgPlain}
-                  onBeforeOpen={handleRechargeBeforeOpen}
-                  onOperatorSelected={notifyRecharge}
                   prefillPrenom={fullName}
                   className="w-full py-3 rounded-full font-black text-white text-sm flex items-center justify-center gap-2 transition-[opacity,transform] duration-150 ease-out hover:opacity-85 active:scale-[0.96]"
                   style={{ background: "#25D366" }}
                 >
                   <Image src={IMAGES.whatsapp} alt="" width={20} height={20} unoptimized className="shrink-0" />
                   {t("btn.order_wa_direct")}
-                </USSDOrderFlow>
+                </WAPopover>
               </div>
 
             </div>
@@ -602,6 +688,11 @@ export default function UBAPage() {
       <FAQ items={PAGE_FAQ} />
       <script type="application/ld+json" suppressHydrationWarning dangerouslySetInnerHTML={{ __html: JSON.stringify(PAGE_FAQ_SCHEMA) }} />
       <RelatedServices current="uba" />
+      <OrderSuccessModal
+        open={showModal}
+        orderId={submittedOrderId}
+        onClose={() => setShowModal(false)}
+      />
     </div>
   );
 }

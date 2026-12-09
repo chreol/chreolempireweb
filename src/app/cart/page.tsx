@@ -1,7 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { useSession } from "next-auth/react";
+import { useState } from "react";
 import Image from "next/image";
 import { track } from "@vercel/analytics";
 import { useCart } from "@/contexts/CartContext";
@@ -11,10 +10,12 @@ import PaymentProofField, { PROOF_REQUIRED_MESSAGE, proofHelpWhatsApp, uploadPay
 import WAPopover from "@/components/WAPopover";
 import Link from "next/link";
 import { useLanguage } from "@/contexts/LanguageContext";
-import { saveClientInfo, loadClientInfo, saveLastOrder, loadRecentOrder } from "@/lib/clientInfo";
+import { saveLastOrder, loadRecentOrder } from "@/lib/clientInfo";
 import { makeId } from "@/lib/uid";
-import { composePhone, phoneFieldError, splitPhone } from "@/lib/cmPhone";
+import { composePhone, phoneFieldError } from "@/lib/cmPhone";
 import PhoneFields from "@/components/PhoneFields";
+import PhoneVerifyNotice from "@/components/PhoneVerifyNotice";
+import { useAccountContact } from "@/lib/useAccountContact";
 import IwopayDebitForm from "@/components/IwopayDebitForm";
 import PayInstruction from "@/components/PayInstruction";
 import { cartUnitPrice } from "@/config/promoConfig";
@@ -99,15 +100,36 @@ const OPERATORS = [
 type OpId = "orange" | "mtn" | "iwopay" | "gimac" | "paypal" | "crypto";
 
 export default function CartPage() {
-  const { data: session } = useSession();
-  const sessionUserId = (session?.user as { id?: string } | undefined)?.id?.trim() || null;
+  const {
+    authenticated,
+    sessionUserId,
+    accountName,
+    accountEmail,
+    accountPhone,
+    accountDial,
+    accountLocalPhone,
+    profileSaving,
+    persistContact,
+  } = useAccountContact();
   const { items, total, removeItem, adjustQty, clearCart } = useCart();
   const { t } = useLanguage();
-  const [name, setName]             = useState("");
-  const [email, setEmail]           = useState("");
-  const [dial, setDial]             = useState("+237");
-  const [localPhone, setLocalPhone] = useState("");
+  const [nameInput, setNameInput]             = useState<string | null>(null);
+  const [emailInput, setEmailInput]           = useState<string | null>(null);
+  const [dialInput, setDialInput]             = useState<string | null>(null);
+  const [localPhoneInput, setLocalPhoneInput] = useState<string | null>(null);
+  const [syncProfile, setSyncProfile]         = useState(true);
+  const [profileSavedToast, setProfileSavedToast] = useState(false);
+
+  const name = nameInput ?? accountName;
+  const email = emailInput ?? accountEmail;
+  const dial = dialInput ?? accountDial;
+  const localPhone = localPhoneInput ?? accountLocalPhone;
   const phone = composePhone(dial, localPhone) ?? "";
+  const setName = (val: string) => setNameInput(val);
+  const setEmail = (val: string) => setEmailInput(val);
+  const setDial = (val: string) => setDialInput(val);
+  const setLocalPhone = (val: string) => setLocalPhoneInput(val);
+
   const [loading, setLoading]       = useState(false);
   const [done, setDone]             = useState<string | null>(null);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
@@ -123,23 +145,9 @@ export default function CartPage() {
   const [proofError, setProofError] = useState("");
   const [draftOrderId, setDraftOrderId] = useState("");
 
-  // Pré-remplissage depuis localStorage
-  const [infoConfirmed, setInfoConfirmed] = useState(false);
+  // Pré-remplissage depuis compte / localStorage
   const [editingInfo,   setEditingInfo]   = useState(false);
-
-  useEffect(() => {
-    const saved = loadClientInfo();
-    if (!saved) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- pré-remplissage depuis localStorage au montage
-    if (saved.name)  setName(saved.name);
-    if (saved.email) setEmail(saved.email);
-    if (saved.phone) {
-      const parts = splitPhone(saved.phone);
-      setDial(parts.dial);
-      setLocalPhone(parts.local);
-    }
-    if (saved.name && saved.email && saved.phone) setInfoConfirmed(true);
-  }, []);
+  const infoConfirmed = Boolean(accountEmail && accountPhone);
 
   // Déduplication
   const [dupModal, setDupModal] = useState<{
@@ -226,11 +234,6 @@ export default function CartPage() {
   async function handleConfirmOrder() {
     if (!selectedOp) return;
     if (loading) return;
-    if (manualProofRequired(selectedOp) && !proofFile) {
-      setProofError(PROOF_REQUIRED_MESSAGE);
-      setProcedureOpen(true);
-      return;
-    }
     setLoading(true);
     setOrderError("");
     setProofError("");
@@ -370,7 +373,7 @@ export default function CartPage() {
     const waUrl = `https://wa.me/${CONTACT.whatsapp}?text=${encodeURIComponent(waText)}`;
     window.open(waUrl, "_blank", "noopener,noreferrer");
 
-    saveClientInfo({ name: name || "Client", email, phone });
+    void persistContact({ name: name || "Client", email, phone, syncProfile });
     saveLastOrder(orderId, email, goodsTotal);
     trackGa("purchase", {
       transaction_id: orderId,
@@ -559,6 +562,15 @@ export default function CartPage() {
                     {t("cart.edit")}
                   </button>
                 </div>
+                <PhoneVerifyNotice
+                  currentPhone={phone}
+                  accountPhone={accountPhone}
+                  authenticated={authenticated}
+                  syncToProfile={syncProfile}
+                  onSyncToProfileChange={setSyncProfile}
+                  saving={profileSaving}
+                  savedFeedback={profileSavedToast}
+                />
               </div>
             ) : (
               <div className="flex flex-col gap-3">
@@ -567,13 +579,33 @@ export default function CartPage() {
                   <input type="email" placeholder={t("cart.email")} value={email} onChange={e => { setEmail(e.target.value); if (e.target.value) setEmailError(""); }} className="w-full px-4 py-3 rounded-2xl text-white text-sm outline-none" style={{ background: "var(--bg-card)", border: `1px solid ${emailError ? "#EF4444" : "var(--border)"}` }} />
                   {emailError && <p className="text-xs mt-1 px-1" style={{ color: "#EF4444" }}>{emailError}</p>}
                 </div>
-                <PhoneFields
-                  dial={dial}
-                  local={localPhone}
-                  error={phoneError}
-                  onDial={value => { setDial(value); setPhoneError(""); }}
-                  onLocal={value => { setLocalPhone(value); setPhoneError(""); }}
-                />
+                <div>
+                  <PhoneFields
+                    dial={dial}
+                    local={localPhone}
+                    error={phoneError}
+                    onDial={value => { setDial(value); setPhoneError(""); }}
+                    onLocal={value => { setLocalPhone(value); setPhoneError(""); }}
+                  />
+                  <PhoneVerifyNotice
+                    currentPhone={phone}
+                    accountPhone={accountPhone}
+                    authenticated={authenticated}
+                    syncToProfile={syncProfile}
+                    onSyncToProfileChange={setSyncProfile}
+                    saving={profileSaving}
+                    savedFeedback={profileSavedToast}
+                    onSaveNow={() => {
+                      if (!phone) return;
+                      void persistContact({ name, email, phone, syncProfile: true }).then((ok) => {
+                        if (ok) {
+                          setProfileSavedToast(true);
+                          setTimeout(() => setProfileSavedToast(false), 3000);
+                        }
+                      });
+                    }}
+                  />
+                </div>
                 {infoConfirmed && (
                   <button type="button" onClick={() => setEditingInfo(false)} className="text-xs font-bold text-left transition-opacity hover:opacity-70" style={{ color: "var(--text-muted)" }}>
                     {t("cart.cancel")}
@@ -755,9 +787,9 @@ export default function CartPage() {
                 </div>
 
                 <div className="flex items-start gap-3">
-                  <span className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-black shrink-0 mt-0.5" style={{ background: "#EF4444", color: "#fff" }}>!</span>
-                  <p className="text-xs pt-1" style={{ color: "#FCA5A5" }}>
-                    Une fois payé, envoyez la <strong>capture d&apos;écran</strong> de confirmation sur WhatsApp pour déclencher l&apos;envoi de votre commande.
+                  <span className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-black shrink-0 mt-0.5" style={{ background: "rgba(201,168,76,0.2)", color: "var(--gold)" }}>i</span>
+                  <p className="text-xs pt-1" style={{ color: "var(--text-secondary)" }}>
+                    Preuve optionnelle : joignez votre <strong>capture d&apos;écran</strong> ci-dessous si vous l&apos;avez déjà, ou envoyez-la directement sur WhatsApp.
                   </p>
                 </div>
               </div>

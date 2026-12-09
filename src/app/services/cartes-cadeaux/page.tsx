@@ -1,14 +1,15 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { useSession } from "next-auth/react";
 import Image from "next/image";
 import { track } from "@vercel/analytics";
 import { useCart } from "@/contexts/CartContext";
-import { CONTACT, GIFT_CARDS, IMAGES, giftCardOutOfStock, giftOfferOutOfStock, itunesOffers, paymentQuote } from "@/lib/services";
+import { CONTACT, GIFT_CARDS, IMAGES, giftCardOutOfStock, giftOfferOutOfStock, itunesOffers, paymentQuote, collectionFee, collectionFeeLabel } from "@/lib/services";
 import type { CatalogItem } from "@/lib/catalog";
-import USSDOrderFlow, { type PaymentChoice } from "@/components/USSDOrderFlow";
+import WAPopover from "@/components/WAPopover";
 import PaymentMethodSelector, { resolvePaymentMethod, PAYMENT_LABELS } from "@/components/PaymentMethodSelector";
+import OrderSuccessModal from "@/components/checkout/OrderSuccessModal";
+import { submitDirectOrder } from "@/lib/directOrder";
 import Link from "next/link";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useToast } from "@/components/Toast";
@@ -16,9 +17,11 @@ import FAQ from "@/components/FAQ";
 import StepGuide from "@/components/StepGuide";
 import RelatedServices from "@/components/RelatedServices";
 import GoogleReviewPrompt from "@/components/GoogleReviewPrompt";
-import { loadClientInfo, saveClientInfo } from "@/lib/clientInfo";
-import { composePhone, phoneFieldError, splitPhone } from "@/lib/cmPhone";
+import { composePhone, phoneFieldError } from "@/lib/cmPhone";
 import PhoneFields from "@/components/PhoneFields";
+import PhoneVerifyNotice from "@/components/PhoneVerifyNotice";
+import { useAccountContact } from "@/lib/useAccountContact";
+import { makeId } from "@/lib/uid";
 
 // FAQ en français pour le JSON-LD SEO
 const FAQ_FR = [
@@ -77,8 +80,17 @@ const GC_REVIEW_POOL = [
 
 export default function CartesCadeauxPage() {
   useEffect(() => { track("service_view", { service: "cartes-cadeaux" }); }, []);
-  const { data: session } = useSession();
-  const sessionUserId = (session?.user as { id?: string } | undefined)?.id?.trim() || null;
+  const {
+    authenticated,
+    sessionUserId,
+    accountName,
+    accountEmail,
+    accountPhone,
+    accountDial,
+    accountLocalPhone,
+    profileSaving,
+    persistContact,
+  } = useAccountContact();
   const { addItem } = useCart();
   const { t: tl } = useLanguage();
   const { showToast } = useToast();
@@ -89,14 +101,29 @@ export default function CartesCadeauxPage() {
   const [region, setRegion] = useState("EU");
   const [customVal, setCustomVal] = useState("");
   const [added, setAdded] = useState(false);
-  const [email, setEmail] = useState("");
+  const [emailInput, setEmailInput] = useState<string | null>(null);
   const [emailError, setEmailError] = useState("");
-  const [dial, setDial] = useState("+237");
-  const [localPhone, setLocalPhone] = useState("");
+  const [dialInput, setDialInput] = useState<string | null>(null);
+  const [localPhoneInput, setLocalPhoneInput] = useState<string | null>(null);
   const [phoneError, setPhoneError] = useState("");
+  const [syncProfile, setSyncProfile] = useState(true);
+  const [profileSavedToast, setProfileSavedToast] = useState(false);
   const [payOp, setPayOp] = useState<string | null>(null);
+  const [payLine, setPayLine] = useState("");
+  const [payOpError, setPayOpError] = useState("");
+  const [proofFile, setProofFile] = useState<File | null>(null);
+  const [showModal, setShowModal] = useState(false);
+  const [submittedOrderId, setSubmittedOrderId] = useState<string | null>(null);
   const [catalogByService, setCatalogByService] = useState<Record<string, CatalogItem[]>>({});
   const [loadedServices, setLoadedServices] = useState<Record<string, boolean>>({});
+
+  const email = emailInput ?? accountEmail;
+  const dial = dialInput ?? accountDial;
+  const localPhone = localPhoneInput ?? accountLocalPhone;
+  const currentComposedPhone = composePhone(dial, localPhone) ?? "";
+  const setEmail = (val: string) => setEmailInput(val);
+  const setDial = (val: string) => setDialInput(val);
+  const setLocalPhone = (val: string) => setLocalPhoneInput(val);
 
   useEffect(() => {
     const targetService = cardId ?? (tab === "pubg" ? "pubg" : null);
@@ -134,13 +161,6 @@ export default function CartesCadeauxPage() {
     }
     if (requestedRegion && REGIONS.some(item => item.code === requestedRegion)) setRegion(requestedRegion);
     if (requestedAmount) setAmountLabel(requestedAmount);
-    const saved = loadClientInfo();
-    if (saved?.email) setEmail(saved.email);
-    if (saved?.phone) {
-      const parts = splitPhone(saved.phone);
-      setDial(parts.dial);
-      setLocalPhone(parts.local);
-    }
   }, []);
   const STEPS_CADEAUX = [
     { icon: "🎮", title: tl("gc.step1.t"), description: tl("gc.step1.d"), tip: tl("gc.step1.tip") },
@@ -186,7 +206,6 @@ export default function CartesCadeauxPage() {
     setCardId(t === "pubg" ? "pubg" : null);
     setAmountLabel(null);
     setCustomVal("");
-    setEmail("");
     setEmailError("");
   }
 
@@ -205,40 +224,52 @@ export default function CartesCadeauxPage() {
       setPhoneError("");
     }
     if (!payOp || !PAYMENT_LABELS[payOp]) {
+      setPayOpError("Choisissez le mode de paiement.");
       showToast("Choisissez le mode de paiement.", "error");
       ok = false;
+    } else {
+      setPayOpError("");
     }
     return ok;
   }
 
-  function sendNotification(choice?: PaymentChoice) {
+  async function sendNotification() {
     if (!card) return;
     const finalPrice = customPrice ?? amount?.price ?? 0;
     const finalLabel = customPrice ? `${customVal}€ (personnalisé)` : amountLabel ?? "";
     const clientPhone = composePhone(dial, localPhone);
     if (!clientPhone) return;
-    const paysByMomo = choice?.id === "mtn" || choice?.id === "orange";
-    const method = choice?.label || (payOp ? PAYMENT_LABELS[payOp] : "");
+    const selectedOpId = payOp ?? "";
+    const paysByMomo = selectedOpId === "mtn" || selectedOpId === "orange";
+    const method = PAYMENT_LABELS[selectedOpId] ?? "";
     if (!method) return;
-    saveClientInfo({ email, phone: clientPhone, name: email.split("@")[0] });
-    const id = orderIdRef.current || `carte-${card.id}-${Date.now()}`;
+    const resolvedName = accountName || email.split("@")[0];
+    void persistContact({ name: resolvedName, email, phone: clientPhone, syncProfile });
+    const id = orderIdRef.current || makeId(`carte-${card.id}`);
     orderIdRef.current = id;
-    fetch("/api/notify-order", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        orderId: id,
+    setSubmittedOrderId(id);
+    const fee = collectionFee(finalPrice, selectedOpId);
+    const res = await submitDirectOrder({
+      orderId: id,
+      proofFile,
+      payload: {
         userId: sessionUserId,
-        clientName: email.split("@")[0],
+        clientName: resolvedName,
         clientEmail: email,
         clientPhone,
         paymentMethod: method,
-        collectionOperator: paysByMomo ? choice?.id : undefined,
+        collectionOperator: paysByMomo ? selectedOpId : undefined,
         items: [{ name: `${card.name} [${region}]`, qty: 1, price: finalPrice, amount: `${finalLabel} — ${finalPrice.toLocaleString("fr-FR")} FCFA` }],
-        total: finalPrice,
+        total: finalPrice + fee,
+        serviceTotal: finalPrice,
+        operatorFee: fee > 0 ? fee : undefined,
+        operatorFeeLabel: fee > 0 ? collectionFeeLabel(selectedOpId) : undefined,
         sourceUrl: window.location.href,
-      }),
-    }).catch(() => {});
+      },
+    });
+    if (!res.ok && res.error) {
+      showToast(res.error, "error");
+    }
   }
 
   function handleAddToCart() {
@@ -263,7 +294,7 @@ export default function CartesCadeauxPage() {
     const finalPrice = base.toLocaleString("fr-FR");
     const quote = paymentQuote(base, payOp);
     const ref = orderIdRef.current ? ` — Réf #${orderIdRef.current.slice(-8).toUpperCase()}` : "";
-    const pay = payOp ? `\nPaiement : ${resolvePaymentMethod(payOp)}\nÀ régler : ${quote.amount}` : "";
+    const pay = payOp ? `\nPaiement : ${resolvePaymentMethod(payOp)}\nÀ régler : ${quote.amount}${payLine ? `\n${payLine}` : ""}` : "";
     const clientPhone = composePhone(dial, localPhone) ?? "";
     return `Je veux commander ${card.name} ${finalLabel} [${region}] — ${finalPrice} FCFA${ref}${pay}\nTél : ${clientPhone}`;
   }
@@ -508,35 +539,64 @@ export default function CartesCadeauxPage() {
                   onDial={value => { setDial(value); setPhoneError(""); }}
                   onLocal={value => { setLocalPhone(value); setPhoneError(""); }}
                 />
+                <PhoneVerifyNotice
+                  currentPhone={currentComposedPhone}
+                  accountPhone={accountPhone}
+                  authenticated={authenticated}
+                  syncToProfile={syncProfile}
+                  onSyncToProfileChange={setSyncProfile}
+                  saving={profileSaving}
+                  savedFeedback={profileSavedToast}
+                  onSaveNow={() => {
+                    if (!currentComposedPhone) return;
+                    void persistContact({ name: accountName, email, phone: currentComposedPhone, syncProfile: true }).then((ok) => {
+                      if (ok) {
+                        setProfileSavedToast(true);
+                        setTimeout(() => setProfileSavedToast(false), 3000);
+                      }
+                    });
+                  }}
+                />
               </div>
 
-              {/* Mode de paiement préféré (optionnel) */}
+              {/* Moyen de paiement inline */}
               <div className="mb-3 mt-1">
-                <PaymentMethodSelector value={payOp} onChange={setPayOp} amount={customPrice ?? amount?.price ?? 0} />
+                <PaymentMethodSelector
+                  value={payOp}
+                  onChange={(opId) => { setPayOp(opId); setPayOpError(""); }}
+                  amount={customPrice ?? amount?.price ?? 0}
+                  motif={card ? `${card.name} [${region}]` : undefined}
+                  required
+                  error={payOpError}
+                  proofFile={proofFile}
+                  onProofFile={setProofFile}
+                  onInstructionLine={setPayLine}
+                />
               </div>
 
               <div className="flex flex-col gap-2">
-                <USSDOrderFlow getOrderId={() => orderIdRef.current}
-                  total={customPrice ?? amount?.price ?? 0}
-                  getMsg={buildMsgPlain}
+                <button
+                  onClick={handleAddToCart}
+                  className="w-full py-3.5 rounded-full font-black text-black text-sm transition-all hover:opacity-85 active:scale-[0.96]"
+                  style={{ background: added ? "#10B981" : "var(--gold)", color: added ? "white" : "#0A0A0A" }}
+                >
+                  {added ? tl("gc.added") : tl("gc.cart")}
+                </button>
+                <WAPopover
                   onBeforeOpen={() => {
                     if (!validateContact()) { showToast(tl("gc.enter_email"), "error"); return false; }
+                    void sendNotification();
                     return true;
                   }}
-                  onOperatorSelected={sendNotification}
+                  onAfterSend={() => setShowModal(true)}
+                  getMsg={buildMsgPlain}
+                  prefillPrenom={accountName || email.split("@")[0]}
                   className="w-full py-3 rounded-full font-black text-sm text-white flex items-center justify-center gap-2 transition-all hover:opacity-85"
                   style={{ background: "#25D366" }}
                 >
                   <Image src={IMAGES.whatsapp} alt="" width={18} height={18} unoptimized className="shrink-0" />
                   {tl("btn.order_wa")}
-                </USSDOrderFlow>
-                <button
-                  onClick={handleAddToCart}
-                  className="w-full py-2.5 rounded-full font-black text-xs transition-all"
-                  style={{ background: added ? "#10B981" : "var(--bg-elevated)", color: added ? "white" : "var(--text-secondary)", border: "1px solid var(--border)" }}
-                >
-                  {added ? tl("gc.added") : tl("gc.cart")}
-                </button>
+                </WAPopover>
               </div>
             </div>
           )}
@@ -606,6 +666,11 @@ export default function CartesCadeauxPage() {
         }))
       }) }} />
       <RelatedServices current="cartes-cadeaux" />
+      <OrderSuccessModal
+        open={showModal}
+        orderId={submittedOrderId}
+        onClose={() => setShowModal(false)}
+      />
     </div>
   );
 }

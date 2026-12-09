@@ -5,13 +5,18 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { Eye, EyeOff, Lock } from "lucide-react";
+import PhoneFields from "@/components/PhoneFields";
+import { composePhone, phoneFieldError } from "@/lib/cmPhone";
+import { saveClientInfo } from "@/lib/clientInfo";
 
 export default function SignUpPage() {
   const { t } = useLanguage();
   const router = useRouter();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("");
+  const [dial, setDial] = useState("+237");
+  const [localPhone, setLocalPhone] = useState("");
+  const [phoneError, setPhoneError] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
@@ -21,13 +26,19 @@ export default function SignUpPage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setBusy(true);
     setError("");
+    setPhoneError("");
+    const composedPhone = composePhone(dial, localPhone);
+    if (!composedPhone) {
+      setPhoneError(phoneFieldError(dial));
+      return;
+    }
+    setBusy(true);
     const normalizedEmail = email.trim().toLowerCase();
     const res = await fetch("/api/auth/register", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: name.trim(), email: normalizedEmail, phone: phone.trim(), password }),
+      body: JSON.stringify({ name: name.trim(), email: normalizedEmail, phone: composedPhone, password }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -35,6 +46,12 @@ export default function SignUpPage() {
       setBusy(false);
       return;
     }
+    saveClientInfo({
+      name: name.trim(),
+      email: normalizedEmail,
+      phone: composedPhone,
+      dialCode: dial,
+    });
     if (data?.requiresConfirmation) {
       setNeedsConfirmation(true);
       setBusy(false);
@@ -95,17 +112,16 @@ export default function SignUpPage() {
               className="w-full px-4 py-3 rounded-xl text-sm text-white outline-none mb-3"
               style={{ background: "var(--bg-elevated)", border: "1px solid var(--border)" }}
             />
-            <label className="block text-xs font-bold mb-1.5" style={{ color: "var(--text-secondary)" }}>Numéro de Téléphone / WhatsApp</label>
-            <input
-              type="tel"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder="+237 6XX XX XX XX"
-              required
-              autoComplete="tel"
-              className="w-full px-4 py-3 rounded-xl text-sm text-white outline-none mb-3"
-              style={{ background: "var(--bg-elevated)", border: "1px solid var(--border)" }}
-            />
+            <div className="mb-3">
+              <PhoneFields
+                variant="checkout"
+                dial={dial}
+                local={localPhone}
+                error={phoneError}
+                onDial={(value) => { setDial(value); setPhoneError(""); }}
+                onLocal={(value) => { setLocalPhone(value); setPhoneError(""); }}
+              />
+            </div>
             <label className="block text-xs font-bold mb-1.5" style={{ color: "var(--text-secondary)" }}>Mot de passe</label>
             <div className="relative mb-3">
               <Lock className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-white/45" />

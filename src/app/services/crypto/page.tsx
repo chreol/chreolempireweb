@@ -1,14 +1,15 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { useSession } from "next-auth/react";
 import Image from "next/image";
 import { track } from "@vercel/analytics";
 import { motion, AnimatePresence } from "framer-motion";
-import { CRYPTO_RATES, CRYPTO_NETWORKS, CRYPTO_WALLETS, MOMO_OPERATORS, IMAGES, fcfaToPaypalEur } from "@/lib/services";
-import { saveClientInfo } from "@/lib/clientInfo";
+import { CRYPTO_RATES, CRYPTO_NETWORKS, CRYPTO_WALLETS, MOMO_OPERATORS, IMAGES, fcfaToPaypalEur, collectionFee, collectionFeeLabel } from "@/lib/services";
 import WAPopover from "@/components/WAPopover";
-import USSDOrderFlow, { type PaymentChoice } from "@/components/USSDOrderFlow";
+import PaymentMethodSelector, { PAYMENT_LABELS, resolvePaymentMethod } from "@/components/PaymentMethodSelector";
+import PaymentProofField from "@/components/PaymentProofField";
+import OrderSuccessModal from "@/components/checkout/OrderSuccessModal";
+import { submitDirectOrder } from "@/lib/directOrder";
 import RelatedServices from "@/components/RelatedServices";
 import { useCart } from "@/contexts/CartContext";
 import { useHistory } from "@/contexts/HistoryContext";
@@ -19,6 +20,8 @@ import StepGuide from "@/components/StepGuide";
 import { Field, CalcRow } from "@/components/FormField";
 import PayInstruction from "@/components/PayInstruction";
 import { makeId } from "@/lib/uid";
+import PhoneVerifyNotice from "@/components/PhoneVerifyNotice";
+import { useAccountContact } from "@/lib/useAccountContact";
 
 // FAQ en français pour le JSON-LD SEO (marché camerounais francophone-dominant)
 const FAQ_FR = [
@@ -36,8 +39,16 @@ const PAGE_FAQ_SCHEMA = {
 
 export default function CryptoPage() {
   useEffect(() => { track("service_view", { service: "crypto" }); }, []);
-  const { data: session } = useSession();
-  const sessionUserId = (session?.user as { id?: string } | undefined)?.id?.trim() || null;
+  const {
+    authenticated,
+    sessionUserId,
+    accountName,
+    accountEmail,
+    accountPhone,
+    accountLocalPhone,
+    profileSaving,
+    persistContact,
+  } = useAccountContact();
   const { addItem } = useCart();
   const { addEntry } = useHistory();
   const { showToast } = useToast();
@@ -49,16 +60,31 @@ export default function CryptoPage() {
   const [network, setNetwork]     = useState(CRYPTO_NETWORKS["usdt"][0]);
   const [amount, setAmount]       = useState("");
   const [txid, setTxid]           = useState("");
-  const [beneficiary, setBeneficiary] = useState("");
+  const [beneficiaryInput, setBeneficiaryInput] = useState<string | null>(null);
   const [momoOp, setMomoOp]       = useState("orange");
-  const [momoPhone, setMomoPhone] = useState("");
+  const [momoPhoneInput, setMomoPhoneInput] = useState<string | null>(null);
   const [receiveMode, setReceiveMode] = useState<"momo" | "paypal">("momo");
   const [paypalPayout, setPaypalPayout] = useState("");
   const [walletAddr, setWalletAddr] = useState("");
-  const [email, setEmail]           = useState("");
+  const [emailInput, setEmailInput] = useState<string | null>(null);
+  const [syncProfile, setSyncProfile] = useState(true);
+  const [profileSavedToast, setProfileSavedToast] = useState(false);
   const [fiat, setFiat]             = useState<"XAF" | "USD">("XAF");
   const [errors, setErrors]       = useState<Record<string, string>>({});
   const [howOpen, setHowOpen]     = useState(false);
+  const [payOp, setPayOp]         = useState<string | null>(null);
+  const [payLine, setPayLine]     = useState("");
+  const [proofFile, setProofFile] = useState<File | null>(null);
+  const [showModal, setShowModal] = useState(false);
+  const [submittedOrderId, setSubmittedOrderId] = useState<string | null>(null);
+
+  const beneficiary = beneficiaryInput ?? accountName;
+  const momoPhone = momoPhoneInput ?? accountLocalPhone;
+  const email = emailInput ?? accountEmail;
+  const currentComposedPhone = momoPhone.trim() ? `+237${momoPhone.replace(/\D/g, "")}` : "";
+  const setBeneficiary = (val: string) => setBeneficiaryInput(val);
+  const setMomoPhone = (val: string) => setMomoPhoneInput(val);
+  const setEmail = (val: string) => setEmailInput(val);
 
   const STEPS_CRYPTO = [
     { icon: "₿",  title: t("c.step1.t"), description: t("c.step1.d"), tip: t("c.step1.tip") },
@@ -92,7 +118,7 @@ export default function CryptoPage() {
     setErrors({});
   }
 
-  function collectErrors() {
+  function collectErrors(requirePayOp = false) {
     const errors: Record<string, string> = {};
     if (!amount || numAmount <= 0) errors.amount = t("err.amount_required");
     if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.email = t("err.email_valid");
@@ -110,13 +136,13 @@ export default function CryptoPage() {
     } else {
       if (!walletAddr.trim()) errors.walletAddr = t("err.wallet_required");
       if (!momoPhone.trim()) errors.momoPhone = t("err.phone_invalid");
+      if (requirePayOp && (!payOp || !PAYMENT_LABELS[payOp])) errors.payOp = "Opérateur de paiement requis";
     }
     return errors;
   }
 
-  function applyErrors() {
-    const errors = collectErrors();
-    console.log(errors);
+  function applyErrors(requirePayOp = false) {
+    const errors = collectErrors(requirePayOp);
     setErrors(errors);
     return errors;
   }
@@ -160,29 +186,35 @@ export default function CryptoPage() {
         `Email : ${email}`,
       ].join("\n");
     }
-    return `📥 ACHAT CRYPTO${ref ? ` — ${ref}` : ""}\nCrypto : ${crypto.name} (${crypto.fullName})\nRéseau : ${network}\nSaisi : ${numAmount.toLocaleString("fr-FR")} ${fiat === "USD" ? "USD" : "FCFA"}\nJe paie : ${typedFcfa.toLocaleString("fr-FR")} FCFA\nÀ recevoir : ${cryptoReceived.toFixed(6)} ${crypto.unit}\n\nWallet : ${walletAddr}\nEmail : ${email}`;
+    const payPart = payOp ? `\nPaiement : ${resolvePaymentMethod(payOp)}${payLine ? `\n${payLine}` : ""}` : "";
+    return `📥 ACHAT CRYPTO${ref ? ` — ${ref}` : ""}\nCrypto : ${crypto.name} (${crypto.fullName})\nRéseau : ${network}\nSaisi : ${numAmount.toLocaleString("fr-FR")} ${fiat === "USD" ? "USD" : "FCFA"}\nJe paie : ${typedFcfa.toLocaleString("fr-FR")} FCFA\nÀ recevoir : ${cryptoReceived.toFixed(6)} ${crypto.unit}${payPart}\n\nWallet : ${walletAddr}\nEmail : ${email}`;
   }
 
-  function sendNotification(choice?: PaymentChoice) {
+  async function sendNotification() {
     const op = MOMO_OPERATORS.find(o => o.id === momoOp)?.name ?? momoOp;
-    const paysByMomo = choice?.id === "mtn" || choice?.id === "orange";
-    const id = orderIdRef.current || `crypto-${cryptoId}-${Date.now()}`;
+    const selectedBuyOp = payOp ?? "";
+    const buyOpLabel = PAYMENT_LABELS[selectedBuyOp] ?? "Crypto";
+    const paysByMomo = selectedBuyOp === "mtn" || selectedBuyOp === "orange";
+    const id = orderIdRef.current || makeId(`crypto-${cryptoId}`);
     orderIdRef.current = id;
+    setSubmittedOrderId(id);
     const serviceFcfa = Math.round(direction === "sell" ? fcfaReceived : typedFcfa);
-    const finalTotal = direction === "sell" ? serviceFcfa : Math.round(choice?.due ?? serviceFcfa);
+    const buyFee = direction === "buy" ? collectionFee(serviceFcfa, selectedBuyOp) : 0;
+    const finalTotal = direction === "sell" ? serviceFcfa : serviceFcfa + buyFee;
     const qtyForOrder = direction === "sell" ? +cryptoQty.toFixed(6) : +cryptoReceived.toFixed(6);
     const sellOperator = receiveMode === "paypal" ? "PayPal" : op;
-    fetch("/api/notify-order", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        orderId: id,
+    const resolvedName = (direction === "sell" ? beneficiary.trim() : "") || accountName || email.split("@")[0];
+    void persistContact({ name: resolvedName, email, phone: currentComposedPhone, syncProfile });
+    const res = await submitDirectOrder({
+      orderId: id,
+      proofFile,
+      payload: {
         userId: sessionUserId,
-        clientName: direction === "sell" ? beneficiary : email.split("@")[0],
+        clientName: resolvedName,
         clientEmail: email,
         clientPhone: momoPhone.replace(/\D/g, ""),
-        paymentMethod: direction === "sell" ? sellOperator : (choice?.label || "Crypto"),
-        collectionOperator: direction === "buy" && paysByMomo ? choice?.id : undefined,
+        paymentMethod: direction === "sell" ? sellOperator : buyOpLabel,
+        collectionOperator: direction === "buy" && paysByMomo ? selectedBuyOp : undefined,
         items: [{
           name: direction === "sell" ? `Vente ${crypto.name} (${network})` : `Achat ${crypto.name} (${network})`,
           qty: 1,
@@ -194,7 +226,8 @@ export default function CryptoPage() {
         }],
         total: finalTotal,
         serviceTotal: serviceFcfa,
-        operatorFee: direction === "buy" && choice && choice.fee > 0 ? choice.fee : undefined,
+        operatorFee: buyFee > 0 ? buyFee : undefined,
+        operatorFeeLabel: buyFee > 0 ? collectionFeeLabel(selectedBuyOp) : undefined,
         flow: direction,
         rate: direction === "sell" ? crypto.buyRate : crypto.sellRate,
         currency: fiat,
@@ -206,8 +239,11 @@ export default function CryptoPage() {
         payoutPhone: direction === "sell" ? (receiveMode === "paypal" ? paypalPayout.trim() : `+237 ${momoPhone}`) : undefined,
         beneficiaryName: direction === "sell" ? beneficiary.trim() : undefined,
         paypalEmail: direction === "sell" && receiveMode === "paypal" ? paypalPayout.trim() : undefined,
-      }),
-    }).catch(() => {});
+      },
+    });
+    if (!res.ok && res.error) {
+      showToast(res.error, "error");
+    }
   }
 
   function handleAddToCart(event?: React.FormEvent) {
@@ -217,7 +253,7 @@ export default function CryptoPage() {
       showToast(Object.values(errors).filter(Boolean).join(" · "), "error");
       return;
     }
-    saveClientInfo({ email, phone: momoPhone, name: beneficiary || email.split("@")[0] });
+    void persistContact({ name: beneficiary || accountName || email.split("@")[0], email, phone: currentComposedPhone, syncProfile });
     const op = MOMO_OPERATORS.find(o => o.id === momoOp)?.name ?? momoOp;
     addItem({
       id: makeId(`crypto-${cryptoId}`),
@@ -473,13 +509,31 @@ export default function CryptoPage() {
                 <>
                   <PayInstruction kind="paypal" fcfa={fcfaReceived} direction="out" target={paypalPayout} onTarget={setPaypalPayout} />
                   {errors.paypalPayout && <p className="text-xs font-bold" style={{ color: "#FCA5A5" }}>{errors.paypalPayout}</p>}
-                  <Field label="Téléphone de contact" error={errors.momoPhone}>
+                    <Field label="Téléphone de contact" error={errors.momoPhone}>
                     <input type="tel" placeholder="6XXXXXXXX" value={momoPhone}
                       maxLength={12}
                       aria-label="Téléphone de contact"
                       onChange={e => { setMomoPhone(e.target.value.replace(/\D/g, "")); setErrors(p => ({ ...p, momoPhone: "" })); }}
                       className="w-full px-4 py-3 rounded-2xl text-white text-sm outline-none"
                       style={errors.momoPhone ? inputErr : inputBase}
+                    />
+                    <PhoneVerifyNotice
+                      currentPhone={currentComposedPhone}
+                      accountPhone={accountPhone}
+                      authenticated={authenticated}
+                      syncToProfile={syncProfile}
+                      onSyncToProfileChange={setSyncProfile}
+                      saving={profileSaving}
+                      savedFeedback={profileSavedToast}
+                      onSaveNow={() => {
+                        if (!currentComposedPhone) return;
+                        void persistContact({ name: beneficiary || accountName, email, phone: currentComposedPhone, syncProfile: true }).then((ok) => {
+                          if (ok) {
+                            setProfileSavedToast(true);
+                            setTimeout(() => setProfileSavedToast(false), 3000);
+                          }
+                        });
+                      }}
                     />
                   </Field>
                 </>
@@ -517,9 +571,34 @@ export default function CryptoPage() {
                       style={errors.momoPhone ? inputErr : inputBase}
                     />
                   </div>
+                  <PhoneVerifyNotice
+                    currentPhone={currentComposedPhone}
+                    accountPhone={accountPhone}
+                    authenticated={authenticated}
+                    syncToProfile={syncProfile}
+                    onSyncToProfileChange={setSyncProfile}
+                    saving={profileSaving}
+                    savedFeedback={profileSavedToast}
+                    onSaveNow={() => {
+                      if (!currentComposedPhone) return;
+                      void persistContact({ name: beneficiary || accountName, email, phone: currentComposedPhone, syncProfile: true }).then((ok) => {
+                        if (ok) {
+                          setProfileSavedToast(true);
+                          setTimeout(() => setProfileSavedToast(false), 3000);
+                        }
+                      });
+                    }}
+                  />
                 </div>
               </Field>
               )}
+              <div className="rounded-2xl p-3.5" style={{ background: "var(--bg-card)", border: "1px solid var(--border)" }}>
+                <PaymentProofField
+                  fileName={proofFile?.name ?? ""}
+                  error=""
+                  onFile={setProofFile}
+                />
+              </div>
             </>
           )}
 
@@ -559,7 +638,36 @@ export default function CryptoPage() {
                   className={inputCls}
                   style={errors.momoPhone ? inputErr : inputBase}
                 />
+                <PhoneVerifyNotice
+                  currentPhone={currentComposedPhone}
+                  accountPhone={accountPhone}
+                  authenticated={authenticated}
+                  syncToProfile={syncProfile}
+                  onSyncToProfileChange={setSyncProfile}
+                  saving={profileSaving}
+                  savedFeedback={profileSavedToast}
+                  onSaveNow={() => {
+                    if (!currentComposedPhone) return;
+                    void persistContact({ name: accountName, email, phone: currentComposedPhone, syncProfile: true }).then((ok) => {
+                      if (ok) {
+                        setProfileSavedToast(true);
+                        setTimeout(() => setProfileSavedToast(false), 3000);
+                      }
+                    });
+                  }}
+                />
               </Field>
+              <PaymentMethodSelector
+                value={payOp}
+                onChange={(opId) => { setPayOp(opId); setErrors(p => ({ ...p, payOp: "" })); }}
+                amount={Math.round(typedFcfa)}
+                motif={`Achat ${crypto.name} (${network})`}
+                required
+                error={errors.payOp}
+                proofFile={proofFile}
+                onProofFile={setProofFile}
+                onInstructionLine={setPayLine}
+              />
             </>
           )}
         </motion.div>
@@ -586,31 +694,32 @@ export default function CryptoPage() {
       </form>
 
       <div className="flex flex-col gap-3 mt-3">
-        {direction === "sell" ? (
-          <WAPopover
-            onBeforeOpen={() => { const errors = applyErrors(); if (Object.keys(errors).length > 0) { showToast(Object.values(errors).filter(Boolean).join(" · "), "error"); return false; } sendNotification(); return true; }}
-            getMsg={buildMsgPlain}
-            prefillPrenom={beneficiary}
-            className="w-full py-3 rounded-full font-black text-white text-sm flex items-center justify-center gap-2 transition-[opacity,transform] duration-150 ease-out hover:opacity-85 active:scale-[0.96]"
-            style={{ background: "#25D366" }}
-          >
-            <Image src={IMAGES.whatsapp} alt="" width={20} height={20} unoptimized className="shrink-0" />
-            {t("btn.order_wa_direct")}
-          </WAPopover>
-        ) : (
-          <USSDOrderFlow getOrderId={() => orderIdRef.current}
-            total={typedFcfa}
-            getMsg={buildMsgPlain}
-            onBeforeOpen={() => { const errors = applyErrors(); if (Object.keys(errors).length > 0) { showToast(Object.values(errors).filter(Boolean).join(" · "), "error"); return false; } return true; }}
-            onOperatorSelected={sendNotification}
-            className="w-full py-3 rounded-full font-black text-white text-sm flex items-center justify-center gap-2 transition-[opacity,transform] duration-150 ease-out hover:opacity-85 active:scale-[0.96]"
-            style={{ background: "#25D366" }}
-          >
-            <Image src={IMAGES.whatsapp} alt="" width={20} height={20} unoptimized className="shrink-0" />
-            {t("btn.order_wa")}
-          </USSDOrderFlow>
-        )}
+        <WAPopover
+          onBeforeOpen={() => {
+            const errs = applyErrors(direction === "buy");
+            if (Object.keys(errs).length > 0) {
+              showToast(Object.values(errs).filter(Boolean).join(" · "), "error");
+              return false;
+            }
+            void sendNotification();
+            return true;
+          }}
+          onAfterSend={() => setShowModal(true)}
+          getMsg={buildMsgPlain}
+          prefillPrenom={direction === "sell" ? beneficiary : email.split("@")[0]}
+          className="w-full py-3 rounded-full font-black text-white text-sm flex items-center justify-center gap-2 transition-[opacity,transform] duration-150 ease-out hover:opacity-85 active:scale-[0.96]"
+          style={{ background: "#25D366" }}
+        >
+          <Image src={IMAGES.whatsapp} alt="" width={20} height={20} unoptimized className="shrink-0" />
+          {direction === "sell" ? t("btn.order_wa_direct") : t("btn.order_wa")}
+        </WAPopover>
       </div>
+
+      <OrderSuccessModal
+        open={showModal}
+        orderId={submittedOrderId}
+        onClose={() => setShowModal(false)}
+      />
 
       {/* Trust */}
       <div className="flex flex-wrap gap-3 mt-6 justify-center">

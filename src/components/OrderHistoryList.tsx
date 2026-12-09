@@ -5,20 +5,16 @@ import { useSession } from "next-auth/react";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { useHistory } from "@/contexts/HistoryContext";
 import { loadClientInfo } from "@/lib/clientInfo";
 import { canDownloadInvoice } from "@/lib/companyInfo";
+import { presentTransaction } from "@/lib/transactionPresenter";
 import ClientOrderDetailsModal, { type ClientOrderView } from "@/components/ClientOrderDetailsModal";
 
-type OrderCard = {
-  id: string;
-  orderId: string;
-  date: string;
-  service: string;
-  details: string;
-  amount: number;
-  status: "pending" | "completed" | "cancelled";
-  invoice: boolean;
-  cancelReason: string;
+type OrderCard = ClientOrderView & {
+  waText?: string;
+  currency?: string;
+  isLocalOnly?: boolean;
 };
 
 const STATUS_STYLES = {
@@ -36,25 +32,19 @@ function formatDate(iso: string) {
 
 export function useClientOrders() {
   const { data: session, status } = useSession();
+  const { entries: localEntries } = useHistory();
   const [orders, setOrders] = useState<OrderCard[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [fetchedKey, setFetchedKey] = useState<string | null>(null);
   const sessionUser = session?.user as { id?: string; email?: string | null } | null | undefined;
   const sessionUserId = sessionUser?.id?.trim() ?? "";
   const sessionEmail = sessionUser?.email?.toLowerCase().trim() ?? "";
+  const email = sessionEmail || loadClientInfo()?.email?.toLowerCase().trim() || "";
+  const requestKey = `${sessionUserId}|${email}`;
 
   useEffect(() => {
     if (status === "loading") return;
-    const email = sessionEmail || loadClientInfo()?.email?.toLowerCase().trim() || "";
-    if (!sessionUserId && !sessionEmail) {
-      setOrders([]);
-      setLoading(false);
-      return;
-    }
-    if (!sessionUserId && !email) {
-      setOrders([]);
-      setLoading(false);
-      return;
-    }
+    if (!sessionUserId && !sessionEmail) return;
+    if (!sessionUserId && !email) return;
     let cancelled = false;
     const params = new URLSearchParams();
     if (email) params.set("email", email);
@@ -66,32 +56,69 @@ export function useClientOrders() {
         const list = (Array.isArray(rows) ? rows : []) as Array<Record<string, unknown>>;
         setOrders(list.map((row) => {
           const details = (row.details ?? {}) as { service?: string; sourceUrl?: string; cancelReason?: string } | null;
-          const raw = String(row.status ?? "pending");
+          const raw = String(row.status ?? "pending").toLowerCase();
           const mapped = ["completed", "done", "delivered", "livree", "livrée"].includes(raw)
             ? "completed"
             : raw === "cancelled" || raw === "canceled"
               ? "cancelled"
               : "pending";
           const fullId = String(row.id ?? "");
+          const presented = presentTransaction(
+            {
+              id: fullId,
+              summary: typeof row.summary === "string" ? row.summary : undefined,
+              total: typeof row.total === "number" || typeof row.total === "string" ? row.total : undefined,
+              payment_method: typeof row.payment_method === "string" ? row.payment_method : undefined,
+              client_name: typeof row.client_name === "string" ? row.client_name : undefined,
+              client_email: typeof row.client_email === "string" ? row.client_email : undefined,
+              client_phone: typeof row.client_phone === "string" ? row.client_phone : undefined,
+              details: row.details,
+            },
+            "client",
+          );
           return {
             id: fullId.slice(-8).toUpperCase(),
             orderId: fullId,
             date: String(row.created_at ?? ""),
-            service: String(details?.service ?? row.summary ?? "Commande"),
-            details: String(details?.sourceUrl ?? details?.service ?? row.summary ?? ""),
+            service: presented.serviceTitle || String(row.summary ?? details?.service ?? "Commande"),
+            details: String(row.summary ?? details?.service ?? ""),
             amount: Number(row.total ?? 0),
             status: mapped as OrderCard["status"],
             invoice: canDownloadInvoice(String(row.status ?? ""), String(row.payment_status ?? "")),
             cancelReason: String(details?.cancelReason ?? ""),
+            clientName: String(row.client_name ?? "") || undefined,
+            clientEmail: String(row.client_email ?? "") || undefined,
+            clientPhone: String(row.client_phone ?? "") || undefined,
           };
         }));
       })
       .catch(() => { if (!cancelled) setOrders([]); })
-      .finally(() => { if (!cancelled) setLoading(false); });
+      .finally(() => { if (!cancelled) setFetchedKey(requestKey); });
     return () => { cancelled = true; };
-  }, [sessionEmail, sessionUserId, status]);
+  }, [email, requestKey, sessionEmail, sessionUserId, status]);
 
-  return { orders, loading, authenticated: status === "authenticated" };
+  const authenticated = status === "authenticated";
+  const loading = status === "loading" || (authenticated && Boolean(sessionUserId || sessionEmail) && fetchedKey !== requestKey);
+  const localMapped: OrderCard[] = localEntries.map((entry) => ({
+    id: entry.id,
+    orderId: entry.orderId ?? "",
+    date: entry.date,
+    service: entry.service,
+    details: entry.details,
+    amount: entry.amount,
+    status: entry.status,
+    invoice: Boolean(entry.invoice),
+    cancelReason: entry.cancelReason ?? "",
+    waText: entry.waText,
+    currency: entry.currency,
+    isLocalOnly: !entry.orderId,
+  }));
+
+  const visibleOrders = authenticated
+    ? (orders.length > 0 ? orders : localMapped)
+    : localMapped;
+
+  return { orders: visibleOrders, loading, authenticated };
 }
 
 export default function OrderHistoryList({ embedded = false }: { embedded?: boolean }) {
@@ -108,15 +135,32 @@ export default function OrderHistoryList({ embedded = false }: { embedded?: bool
       <div className={embedded ? "py-6 text-center" : "py-10 text-center"}>
         <p className="mb-2 text-2xl font-black text-white">{t("history.none")}</p>
         <p className="mb-4 text-sm text-white/60">{authenticated ? t("history.none.desc") : "Connectez-vous pour voir vos commandes."}</p>
-        <Link href="/services" className="inline-flex min-h-11 items-center rounded-full bg-[var(--gold)] px-5 text-sm font-black text-black">
-          {t("btn.see_all")}
-        </Link>
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          {!authenticated && (
+            <Link href="/signin" className="inline-flex min-h-11 items-center rounded-full border border-[var(--gold)]/50 px-5 text-sm font-black text-[var(--gold)]">
+              Se connecter
+            </Link>
+          )}
+          <Link href="/services" className="inline-flex min-h-11 items-center rounded-full bg-[var(--gold)] px-5 text-sm font-black text-black">
+            {t("btn.see_all")}
+          </Link>
+        </div>
       </div>
     );
   }
 
   return (
     <>
+    {!authenticated && (
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--gold)]/30 bg-[#1A1500] px-4 py-3 text-xs">
+        <span style={{ color: "var(--gold)" }}>
+          Commandes enregistrées sur cet appareil. Connectez-vous pour synchroniser tout votre historique.
+        </span>
+        <Link href="/signin" className="font-black text-white underline">
+          Se connecter
+        </Link>
+      </div>
+    )}
     <div className="flex flex-col gap-3">
       {orders.map((entry) => {
         const style = STATUS_STYLES[entry.status];

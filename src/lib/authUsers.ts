@@ -5,6 +5,7 @@ type AuthRecord = {
   email: string;
   createdAt: string;
   name: string;
+  phone: string;
   subscriberNumber: number | null;
   metadata: Record<string, unknown>;
 };
@@ -35,11 +36,13 @@ function mapUser(raw: Record<string, unknown>): AuthRecord | null {
   if (!id || !email) return null;
   const metadata = asRecord(raw.user_metadata);
   const name = String(metadata.full_name ?? metadata.name ?? email.split("@")[0]);
+  const phone = typeof metadata.phone === "string" ? metadata.phone.trim() : "";
   return {
     id,
     email,
     createdAt: String(raw.created_at ?? ""),
     name,
+    phone,
     subscriberNumber: readNumber(metadata.subscriber_number),
     metadata,
   };
@@ -233,4 +236,46 @@ export async function updateAuthPassword(userId: string, password: string): Prom
     return false;
   }
   return true;
+}
+
+export async function getAuthUserById(userId: string): Promise<AuthRecord | null> {
+  const auth = supabaseAuth();
+  if (!auth || !userId) return null;
+  const response = await fetch(`${auth.url}/auth/v1/admin/users/${userId}`, {
+    headers: headers(auth.key),
+  });
+  if (!response.ok) return null;
+  const body = await response.json().catch(() => ({})) as Record<string, unknown>;
+  return mapUser(asRecord(body.user ?? body));
+}
+
+export async function updateAuthUserProfile(
+  userId: string,
+  patch: { phone?: string; name?: string },
+): Promise<{ name: string; phone: string } | null> {
+  const auth = supabaseAuth();
+  if (!auth || !userId) return null;
+  const current = await getAuthUserById(userId);
+  const metadata: Record<string, unknown> = { ...(current?.metadata ?? {}) };
+  if (typeof patch.phone === "string") {
+    metadata.phone = patch.phone.trim();
+  }
+  if (typeof patch.name === "string" && patch.name.trim()) {
+    metadata.full_name = patch.name.trim();
+  }
+  const response = await fetch(`${auth.url}/auth/v1/admin/users/${userId}`, {
+    method: "PUT",
+    headers: headers(auth.key),
+    body: JSON.stringify({ user_metadata: metadata }),
+  });
+  if (!response.ok) {
+    console.error("[auth/profile] mise à jour refusée", response.status);
+    return null;
+  }
+  const body = await response.json().catch(() => ({})) as Record<string, unknown>;
+  const updated = mapUser(asRecord(body.user ?? body));
+  return {
+    name: updated?.name ?? (typeof metadata.full_name === "string" ? metadata.full_name : current?.name ?? ""),
+    phone: updated?.phone ?? (typeof metadata.phone === "string" ? metadata.phone : current?.phone ?? ""),
+  };
 }

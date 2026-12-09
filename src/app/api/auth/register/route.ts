@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient as createSupabaseAdminClient } from "@supabase/supabase-js";
 import { announceNewSignup } from "@/lib/authUsers";
 import { sendWelcomeEmail } from "@/lib/emails/welcomeEmail";
+import { normalizeOrderPhone } from "@/lib/cmPhone";
 
 export const runtime = "nodejs";
 
@@ -10,7 +11,8 @@ export async function POST(req: Request) {
     const body = await req.json();
     const name = String(body?.name ?? "").trim();
     const email = String(body?.email ?? "").trim().toLowerCase();
-    const phone = String(body?.phone ?? "").trim();
+    const rawPhone = String(body?.phone ?? "").trim();
+    const phone = normalizeOrderPhone(rawPhone) ?? rawPhone;
     const password = String(body?.password ?? "");
 
     if (!name || !email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {

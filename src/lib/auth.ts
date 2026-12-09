@@ -9,7 +9,7 @@ import type { NextAuthOptions } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import Google from "next-auth/providers/google";
 import { createClient as createSupabaseAdminClient } from "@supabase/supabase-js";
-import { ensureGoogleUser } from "@/lib/authUsers";
+import { ensureGoogleUser, findAuthUserByEmail } from "@/lib/authUsers";
 import { sendWelcomeEmail } from "@/lib/emails/welcomeEmail";
 
 const supabaseUrl = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || "https://placeholder.supabase.co";
@@ -138,7 +138,8 @@ export const authOptions: NextAuthOptions = {
           (typeof meta.full_name === "string" ? meta.full_name : typeof meta.name === "string" ? meta.name : null) ??
           user.email ??
           email;
-        return { id: user.id, email: user.email ?? email, name };
+        const phone = typeof meta.phone === "string" ? meta.phone.trim() : "";
+        return { id: user.id, email: user.email ?? email, name, phone };
       },
     }),
     Google({
@@ -231,15 +232,37 @@ export const authOptions: NextAuthOptions = {
       console.log(`[Auth] Tentative de connexion réussie pour : ${address}`);
       return true;
     },
-    async jwt({ token, user }) {
+    async jwt({ token, user, trigger, session }) {
       const userId = user ? (user as { id?: string }).id : undefined;
       if (userId) token.id = userId;
+      const userPhone = user ? (user as { phone?: string }).phone : undefined;
+      if (typeof userPhone === "string" && userPhone.trim()) {
+        token.phone = userPhone.trim();
+        token.phoneChecked = true;
+      } else if (!token.phone && !token.phoneChecked && typeof token.email === "string" && token.email) {
+        token.phoneChecked = true;
+        try {
+          const found = await findAuthUserByEmail(token.email);
+          if (found?.phone) token.phone = found.phone;
+        } catch { /* non bloquant */ }
+      }
+      if (trigger === "update" && session && typeof session === "object") {
+        const s = session as { phone?: unknown; name?: unknown };
+        if (typeof s.phone === "string") {
+          token.phone = s.phone.trim();
+          token.phoneChecked = true;
+        }
+        if (typeof s.name === "string" && s.name.trim()) token.name = s.name.trim();
+      }
       return token;
     },
     async session({ session, token }) {
       const userId = (token.id as string) ?? (token.sub as string) ?? undefined;
       if (session.user && userId) {
         (session.user as { id?: string }).id = userId;
+      }
+      if (session.user && typeof token.phone === "string") {
+        (session.user as { phone?: string }).phone = token.phone;
       }
       return session;
     },

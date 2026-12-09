@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import Image from "next/image";
 import { track } from "@vercel/analytics";
 import { CONTACT, IMAGES } from "@/lib/services";
+import { useAccountContact } from "@/lib/useAccountContact";
 
 interface WAPopoverProps {
   prefill?: string;
@@ -32,9 +33,13 @@ export default function WAPopover({
   style,
   children,
 }: WAPopoverProps) {
+  const { accountName } = useAccountContact();
   const [open, setOpen]       = useState(false);
   const [prenom, setPrenom]   = useState(prefillPrenom ?? "");
   const [requete, setRequete] = useState(prefill ?? "");
+  const resolvedName = accountName || prefillPrenom?.trim() || "";
+  const isOrderFlow = Boolean(getMsg || prefill);
+  const askName = !isOrderFlow && !resolvedName;
 
   // Lock body scroll when modal is open
   useEffect(() => {
@@ -48,27 +53,27 @@ export default function WAPopover({
 
   function handleTrigger() {
     if (onBeforeOpen && !onBeforeOpen()) return;
-    setPrenom(prefillPrenom ?? "");
+    setPrenom(resolvedName);
     setRequete(getMsg ? getMsg() : (prefill ?? ""));
     setOpen(true);
   }
 
   function handleSend() {
-    const p = prenom.trim();
+    const p = prenom.trim() || resolvedName || "Client";
     const r = requete.trim();
-    if (!p || !r) return;
+    if (!r) return;
     track("whatsapp_open", { context: title });
     const msg = encodeURIComponent(`Bonjour Chreol Empire, je m'appelle ${p}.\n\n${r}`);
     window.open(`https://wa.me/${CONTACT.whatsapp}?text=${msg}`, "_blank", "noopener,noreferrer");
     setOpen(false);
-    setPrenom(prefillPrenom ?? "");
+    setPrenom(resolvedName);
     setRequete(prefill ?? "");
     onAfterSend?.();
   }
 
   function handleClose() {
     setOpen(false);
-    setPrenom(prefillPrenom ?? "");
+    setPrenom(resolvedName);
     setRequete(prefill ?? "");
   }
 
@@ -123,22 +128,23 @@ export default function WAPopover({
 
             <div className="h-px" style={{ background: "var(--border)" }} />
 
-            {/* Prénom */}
-            <div className="flex flex-col gap-1.5">
-              <label className="text-xs font-black uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
-                Votre prénom *
-              </label>
-              <input
-                type="text"
-                placeholder="Jean-Paul, Aminata…"
-                value={prenom}
-                onChange={e => setPrenom(e.target.value)}
-                autoFocus
-                maxLength={50}
-                className="w-full px-4 py-3 rounded-2xl text-white text-sm outline-none"
-                style={{ background: "var(--bg-card)", border: "1px solid var(--border)" }}
-              />
-            </div>
+            {/* Prénom (masqué pour les commandes : rempli automatiquement) */}
+            {askName && (
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-black uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+                  Votre prénom
+                </label>
+                <input
+                  type="text"
+                  placeholder="Jean-Paul, Aminata…"
+                  value={prenom}
+                  onChange={e => setPrenom(e.target.value)}
+                  maxLength={50}
+                  className="w-full px-4 py-3 rounded-2xl text-white text-sm outline-none"
+                  style={{ background: "var(--bg-card)", border: "1px solid var(--border)" }}
+                />
+              </div>
+            )}
 
             {/* Requête */}
             <div className="flex flex-col gap-1.5">
@@ -168,7 +174,7 @@ export default function WAPopover({
               <button
                 type="button"
                 onClick={handleSend}
-                disabled={!prenom.trim() || !requete.trim()}
+                disabled={!requete.trim()}
                 className="flex-2 px-6 py-3 rounded-2xl text-sm font-black text-white flex items-center justify-center gap-2 disabled:opacity-40 transition-opacity hover:opacity-85"
                 style={{ background: "#25D366", flex: 2 }}
               >

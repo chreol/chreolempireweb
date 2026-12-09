@@ -1,9 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { signOut } from "next-auth/react";
+import { signOut, useSession } from "next-auth/react";
 import { CONTACT } from "@/lib/services";
 import OrderHistoryList, { useClientOrders } from "@/components/OrderHistoryList";
+import PhoneFields from "@/components/PhoneFields";
+import { composePhone, phoneFieldError, splitPhone } from "@/lib/cmPhone";
+import { saveClientInfo } from "@/lib/clientInfo";
 
 type Tab = "overview" | "orders" | "profile" | "support";
 
@@ -17,6 +20,7 @@ const TABS: { id: Tab; label: string }[] = [
 type Props = {
   name: string;
   email: string;
+  phone?: string;
   createdAt: string | null;
 };
 
@@ -104,7 +108,70 @@ function PasswordChange() {
   );
 }
 
-export default function CompteDashboard({ name, email, createdAt }: Props) {
+function PhoneEditor({ initialPhone, email, name }: { initialPhone: string; email: string; name: string }) {
+  const { update } = useSession();
+  const initialParts = splitPhone(initialPhone);
+  const [dial, setDial] = useState(initialPhone ? initialParts.dial : "+237");
+  const [local, setLocal] = useState(initialPhone ? initialParts.local : "");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [err, setErr] = useState("");
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    setMsg("");
+    setErr("");
+    const composed = composePhone(dial, local);
+    if (!composed) {
+      setErr(phoneFieldError(dial));
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await fetch("/api/account/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone: composed }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErr(data?.error || "Mise à jour impossible.");
+        return;
+      }
+      saveClientInfo({ name, email, phone: composed, dialCode: dial });
+      await update({ phone: composed });
+      setMsg("Numéro enregistré sur votre profil.");
+    } catch {
+      setErr("Erreur réseau, veuillez réessayer.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={save} className="mt-6 space-y-3 border-t border-white/10 pt-6">
+      <h2 className="text-base font-black text-white">Téléphone / WhatsApp</h2>
+      <PhoneFields
+        variant="checkout"
+        dial={dial}
+        local={local}
+        error={err}
+        onDial={(v) => { setDial(v); setErr(""); setMsg(""); }}
+        onLocal={(v) => { setLocal(v); setErr(""); setMsg(""); }}
+      />
+      {msg && <p className="text-xs font-semibold text-emerald-400">{msg}</p>}
+      <button
+        type="submit"
+        disabled={busy}
+        className="inline-flex min-h-10 items-center justify-center rounded-2xl bg-[var(--gold)] px-4 text-xs font-black text-black disabled:opacity-50"
+      >
+        {busy ? "Enregistrement..." : "Enregistrer le numéro"}
+      </button>
+    </form>
+  );
+}
+
+export default function CompteDashboard({ name, email, phone = "", createdAt }: Props) {
   const [tab, setTab] = useState<Tab>("overview");
   const { orders } = useClientOrders();
   const spent = orders.filter((order) => order.status !== "cancelled").reduce((sum, order) => sum + order.amount, 0);
@@ -176,10 +243,15 @@ export default function CompteDashboard({ name, email, createdAt }: Props) {
                 <dd className="mt-0.5 font-bold text-white">{email}</dd>
               </div>
               <div>
+                <dt className="text-white/50">Téléphone</dt>
+                <dd className="mt-0.5 font-bold tabular-nums text-white">{phone || "Non renseigné"}</dd>
+              </div>
+              <div>
                 <dt className="text-white/50">Date d&apos;inscription</dt>
                 <dd className="mt-0.5 font-bold tabular-nums text-white">{formatInscription(createdAt)}</dd>
               </div>
             </dl>
+            <PhoneEditor initialPhone={phone} email={email} name={name} />
             <PasswordChange />
             <button
               type="button"

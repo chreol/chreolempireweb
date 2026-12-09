@@ -30,6 +30,12 @@ export type ProfitabilitySummary = {
 export type PresentedTransaction = {
   category: TransactionCategory;
   flow: TransactionFlow;
+  serviceTitle: string;
+  valueLabel: string;
+  operatorLabel: string;
+  paymentLabelTitle: string;
+  actionRequired: string | null;
+  showCollectionPaymentBox: boolean;
   serviceRows: ReceiptRow[];
   paymentRows: ReceiptRow[];
   profitability: ProfitabilitySummary | null;
@@ -254,6 +260,10 @@ function extractFlow(
   if (rawFlow === "buy") return "BUY";
 
   const firstItem = items[0] ?? {};
+  const itemType = str(firstItem.type).toLowerCase();
+  if (itemType === "sell") return "SELL";
+  if (itemType === "buy") return "BUY";
+
   const blob = `${str(order.summary)} ${str(firstItem.name)}`.toLowerCase();
   if (/\b(vente|sell|rachat)\b/.test(blob)) return "SELL";
   if (/\b(achat|buy|recharge)\b/.test(blob)) return "BUY";
@@ -405,11 +415,26 @@ function buildUbaRows(
   return rows;
 }
 
+function formatEurCompact(val: number): string {
+  if (!Number.isFinite(val) || val <= 0) return "";
+  return Number.isInteger(val) ? `${val}€` : `${Number(val.toFixed(2))}€`;
+}
+
+function extractPaypalEurValue(details: Record<string, unknown>, items: Record<string, unknown>[]): number {
+  const explicit = num(details.eurAmount);
+  if (explicit > 0) return explicit;
+  const firstItem = items[0] ?? {};
+  const blob = `${str(firstItem.amount)} ${str(firstItem.details)}`;
+  const match = blob.match(/(\d+(?:[.,]\d+)?)\s*€/);
+  return match ? Number(match[1].replace(",", ".")) : 0;
+}
+
 function buildPaypalRows(
   order: OrderPresenterInput,
   details: Record<string, unknown>,
   items: Record<string, unknown>[],
   flow: TransactionFlow,
+  audience: PresenterAudience,
 ): ReceiptRow[] {
   const firstItem = items[0] ?? {};
   const segments = splitDetailSegments(firstItem.details);
@@ -440,7 +465,7 @@ function buildPaypalRows(
     const fee = num(details.operatorFee) > 0 ? num(details.operatorFee) : num(details.commission);
     const totalPay = num(details.depositAmount) || num(order.total);
 
-    pushNonEmpty(rows, "Email PayPal du client", clientPaypal);
+    pushNonEmpty(rows, "Identifiant PayPal", clientPaypal);
     pushNonEmpty(rows, "Taux", rateDisplay);
     pushNonEmpty(rows, "Opérateur de paiement", payOp);
     pushNonEmpty(rows, "Frais opérateur", formatFcfa(fee));
@@ -451,29 +476,49 @@ function buildPaypalRows(
   }
 
   // SELL
+  const eurValue = extractPaypalEurValue(details, items);
+  const eurDisplay = formatEurCompact(eurValue);
+  const payoutDetailsObj = asRecord(details.payout_details);
   const payoutTargetParts = str(details.payoutTarget).split("·").map((s) => s.trim());
   const parsedOpPhone = extractOperatorAndPhone(segments);
   const payoutOp =
-    humanizeOperatorName(str(details.payout_operator) || payoutTargetParts[0] || "") ||
-    parsedOpPhone.operator;
-  const payoutPhone =
+    humanizeOperatorName(str(payoutDetailsObj.operator) || str(details.payout_operator) || payoutTargetParts[0] || "") ||
+    parsedOpPhone.operator ||
+    humanizeOperatorName(str(details.payment_label) || str(order.payment_method));
+  const isCryptoPayout = payoutOp.toLowerCase() === "crypto";
+  const payoutDestination =
+    str(payoutDetailsObj.destination) ||
+    (isCryptoPayout ? str(details.cryptoWallet) : "") ||
     str(details.payout_phone) ||
     payoutTargetParts[1] ||
     parsedOpPhone.phone ||
     str(order.client_phone);
   const beneficiary =
+    str(payoutDetailsObj.beneficiary) ||
     str(details.beneficiary_name) ||
     findSegmentValue(segments, [/^nom/i, /^b[ée]n[ée]ficiaire/i]) ||
     str(order.client_name);
   const receiveAmount = num(firstItem.price) || num(details.serviceTotal) || num(order.total);
 
-  pushNonEmpty(rows, "Email PayPal du client", clientPaypal);
+  pushNonEmpty(rows, "Valeur", eurDisplay);
+  pushNonEmpty(rows, "Identifiant PayPal", clientPaypal);
   pushNonEmpty(rows, "Taux", rateDisplay);
   pushNonEmpty(rows, "Opérateur de réception", payoutOp);
-  pushNonEmpty(rows, "Numéro de réception", payoutPhone);
+  pushNonEmpty(
+    rows,
+    audience === "admin"
+      ? (isCryptoPayout ? "Wallet à créditer" : "Numéro à créditer")
+      : (isCryptoPayout ? "Wallet de réception" : "Numéro de réception"),
+    payoutDestination,
+  );
   pushNonEmpty(rows, "Nom du bénéficiaire", beneficiary);
   if (receiveAmount > 0) {
-    pushNonEmpty(rows, "Montant à recevoir", formatFcfa(receiveAmount), { highlight: true });
+    pushNonEmpty(
+      rows,
+      audience === "admin" ? "Montant à payer" : "Montant à recevoir",
+      formatFcfa(receiveAmount),
+      { highlight: true },
+    );
   }
   return rows;
 }
@@ -639,6 +684,49 @@ function buildOtherRows(
   return rows;
 }
 
+function resolveServiceTitle(
+  category: TransactionCategory,
+  flow: TransactionFlow,
+  order: OrderPresenterInput,
+  details: Record<string, unknown>,
+  items: Record<string, unknown>[],
+): string {
+  switch (category) {
+    case "PAYPAL":
+      return flow === "SELL" ? "Vente de Paypal" : "Achat de PayPal";
+    case "COUPON":
+      return "Échange de Coupon";
+    case "UBA":
+      return "Recharge Carte UBA";
+    case "CRYPTO":
+      return flow === "SELL" ? "Vente de Crypto" : "Achat de Crypto";
+    case "GIFT_CARD":
+      return str(items[0]?.name) || str(order.summary) || "Carte Cadeau";
+    default:
+      return str(items[0]?.name) || str(order.summary) || str(details.service) || "Commande";
+  }
+}
+
+function resolveValueLabel(
+  category: TransactionCategory,
+  details: Record<string, unknown>,
+  items: Record<string, unknown>[],
+): string {
+  if (category === "PAYPAL") {
+    return formatEurCompact(extractPaypalEurValue(details, items));
+  }
+  if (category === "COUPON") {
+    let eur = num(details.coupon_value_eur);
+    if (eur <= 0) {
+      const firstItem = items[0] ?? {};
+      const m = `${str(firstItem.amount)} ${str(firstItem.details)}`.match(/(\d+(?:[.,]\d+)?)\s*€/);
+      if (m) eur = Number(m[1].replace(",", "."));
+    }
+    return formatEurCompact(eur);
+  }
+  return "";
+}
+
 /**
  * Présentateur strict (Whitelist) pour les reçus Client & Admin.
  * Toute la logique métier (filtrage par service, masquage client, rentabilité admin) est centralisée ici.
@@ -661,7 +749,7 @@ export function presentTransaction(
       serviceRows = buildUbaRows(order, details, items, audience);
       break;
     case "PAYPAL":
-      serviceRows = buildPaypalRows(order, details, items, flow);
+      serviceRows = buildPaypalRows(order, details, items, flow, audience);
       break;
     case "CRYPTO":
       serviceRows = buildCryptoRows(order, details, items, flow);
@@ -674,9 +762,55 @@ export function presentTransaction(
       break;
   }
 
-  // Pour les décaissements COUPON, pas de section paiement client (strictement nettoyé).
+  // Pour les décaissements (SELL : COUPON, PAYPAL SELL, CRYPTO SELL), pas de bloc d'encaissement boutique.
   const paymentRows =
-    category === "COUPON" ? [] : buildPaymentRows(order, details, category);
+    flow === "SELL" || category === "COUPON"
+      ? []
+      : buildPaymentRows(order, details, category);
+
+  const serviceTitle = resolveServiceTitle(category, flow, order, details, items);
+  const valueLabel = resolveValueLabel(category, details, items);
+
+  const firstItem = items[0] ?? {};
+  const firstItemSegments = splitDetailSegments(firstItem.details);
+  const payoutDetailsObj = asRecord(details.payout_details);
+  const payoutTargetParts = str(details.payoutTarget).split("·").map((s) => s.trim());
+  const parsedOpPhone = extractOperatorAndPhone(firstItemSegments);
+
+  const operatorLabel = humanizeOperatorName(
+    str(payoutDetailsObj.operator) ||
+      str(details.payout_operator) ||
+      (flow === "SELL" ? payoutTargetParts[0] || parsedOpPhone.operator : "") ||
+      str(details.payment_label) ||
+      str(details.collectionOperator) ||
+      str(order.payment_method),
+  );
+
+  const paymentLabelTitle = flow === "SELL" ? "Opérateur de versement" : "Moyen de paiement";
+
+  let actionRequired: string | null = null;
+  if (audience === "admin" && category === "PAYPAL" && flow === "SELL") {
+    const totalFcfa = formatFcfa(num(firstItem.price) || num(details.serviceTotal) || num(order.total));
+    const targetOp = operatorLabel || "Mobile Money";
+    const isCryptoPayout = targetOp.toLowerCase() === "crypto";
+    const targetDestValue =
+      str(payoutDetailsObj.destination) ||
+      (isCryptoPayout ? str(details.cryptoWallet) : "") ||
+      str(details.payout_phone) ||
+      payoutTargetParts[1] ||
+      parsedOpPhone.phone ||
+      str(order.client_phone);
+    const targetBeneficiary =
+      str(payoutDetailsObj.beneficiary) ||
+      str(details.beneficiary_name) ||
+      findSegmentValue(firstItemSegments, [/^nom/i, /^b[ée]n[ée]ficiaire/i]) ||
+      str(order.client_name);
+    const targetDest = [targetOp, targetDestValue].filter(Boolean).join(" ");
+    const nameSuffix = targetBeneficiary ? ` (Nom : ${targetBeneficiary})` : "";
+    actionRequired = `Action requise : Envoyer ${totalFcfa} au ${targetDest}${nameSuffix}`;
+  }
+
+  const showCollectionPaymentBox = flow === "BUY";
 
   let profitability: ProfitabilitySummary | null = null;
   if (audience === "admin") {
@@ -704,6 +838,12 @@ export function presentTransaction(
   return {
     category,
     flow,
+    serviceTitle,
+    valueLabel,
+    operatorLabel,
+    paymentLabelTitle,
+    actionRequired,
+    showCollectionPaymentBox,
     serviceRows,
     paymentRows,
     profitability,

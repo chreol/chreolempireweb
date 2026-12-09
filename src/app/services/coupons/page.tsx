@@ -1,12 +1,10 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { useSession } from "next-auth/react";
 import Image from "next/image";
 import { track } from "@vercel/analytics";
 import { motion } from "framer-motion";
 import { COUPON_RATES, MOMO_OPERATORS, IMAGES } from "@/lib/services";
-import { saveClientInfo } from "@/lib/clientInfo";
 import WAPopover from "@/components/WAPopover";
 import RelatedServices from "@/components/RelatedServices";
 import { useCart } from "@/contexts/CartContext";
@@ -18,6 +16,8 @@ import StepGuide from "@/components/StepGuide";
 import { Field } from "@/components/FormField";
 import { makeId } from "@/lib/uid";
 import OrderSuccessModal from "@/components/checkout/OrderSuccessModal";
+import PhoneVerifyNotice from "@/components/PhoneVerifyNotice";
+import { useAccountContact } from "@/lib/useAccountContact";
 
 // FAQ en français pour le JSON-LD SEO
 const FAQ_FR = [
@@ -37,8 +37,17 @@ type CouponType = keyof typeof COUPON_RATES;
 
 export default function CouponsPage() {
   useEffect(() => { track("service_view", { service: "coupons" }); }, []);
-  const { data: session } = useSession();
-  const sessionUserId = (session?.user as { id?: string } | undefined)?.id?.trim() || null;
+  const {
+    authenticated,
+    sessionUserId,
+    accountName,
+    accountEmail,
+    accountPhone,
+    accountDial,
+    accountLocalPhone,
+    profileSaving,
+    persistContact,
+  } = useAccountContact();
   const { addItem } = useCart();
   const { addEntry } = useHistory();
   const { showToast } = useToast();
@@ -50,13 +59,25 @@ export default function CouponsPage() {
   const [type, setType]         = useState<CouponType>("pcs");
   const [amount, setAmount]     = useState("");
   const [code, setCode]         = useState("");
-  const [name, setName]         = useState("");
+  const [nameInput, setNameInput]   = useState<string | null>(null);
   const [momoOp, setMomoOp]     = useState<string | null>(null);
-  const [dialCode, setDialCode] = useState("+237");
-  const [phone, setPhone]       = useState("");
-  const [email, setEmail]       = useState("");
+  const [dialInput, setDialInput] = useState<string | null>(null);
+  const [phoneInput, setPhoneInput] = useState<string | null>(null);
+  const [emailInput, setEmailInput] = useState<string | null>(null);
+  const [syncProfile, setSyncProfile] = useState(true);
+  const [profileSavedToast, setProfileSavedToast] = useState(false);
   const [errors, setErrors]     = useState<Record<string, string>>({});
   const [showCalc, setShowCalc] = useState(false);
+
+  const name = nameInput ?? accountName;
+  const email = emailInput ?? accountEmail;
+  const dialCode = dialInput ?? accountDial;
+  const phone = phoneInput ?? accountLocalPhone;
+  const currentComposedPhone = phone.trim() ? `${dialCode}${phone.replace(/\D/g, "")}` : "";
+  const setName = (val: string) => setNameInput(val);
+  const setEmail = (val: string) => setEmailInput(val);
+  const setDialCode = (val: string) => setDialInput(val);
+  const setPhone = (val: string) => setPhoneInput(val);
 
   const STEPS_COUPONS = [
     { icon: "🎫", title: t("cp.step1.t"), description: t("cp.step1.d") },
@@ -119,9 +140,11 @@ export default function CouponsPage() {
   function sendNotification() {
     const op = MOMO_OPERATORS.find(o => o.id === momoOp)?.name ?? momoOp;
     const typeName = type === "pcs" ? "PCS Mastercard" : "Transcash";
-    const id = `coupon-${type}-${Date.now()}`;
+    const id = makeId(`coupon-${type}`);
     orderIdRef.current = id;
     setSubmittedOrderId(id);
+    const fullPhone = `${dialCode}${phone}`;
+    void persistContact({ name, email, phone: fullPhone, syncProfile });
     fetch("/api/notify-order", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -130,7 +153,7 @@ export default function CouponsPage() {
         userId: sessionUserId,
         clientName: name,
         clientEmail: email.toLowerCase().trim(),
-        clientPhone: `${dialCode}${phone}`,
+        clientPhone: fullPhone,
         paymentMethod: op,
         items: [{
           name: `Échange ${typeName}`,
@@ -144,7 +167,7 @@ export default function CouponsPage() {
         coupon_value_eur: amount,
         coupon_code: codeOut,
         payout_operator: op,
-        payout_phone: `${dialCode}${phone}`,
+        payout_phone: fullPhone,
         sourceUrl: window.location.href,
       }),
     }).catch(() => {});
@@ -152,7 +175,7 @@ export default function CouponsPage() {
 
   function handleAddToCart() {
     if (!validate()) { showToast(t("err.fix_before_cart"), "error"); return; }
-    saveClientInfo({ name, email, phone, dialCode });
+    void persistContact({ name, email, phone: `${dialCode}${phone}`, syncProfile });
     const op = MOMO_OPERATORS.find(o => o.id === momoOp)?.name ?? momoOp;
     addItem({
       id: makeId(`coupon-${type}`),
@@ -354,6 +377,24 @@ export default function CouponsPage() {
                 style={errors.phone ? inputErr : inputBase}
               />
             </div>
+            <PhoneVerifyNotice
+              currentPhone={currentComposedPhone}
+              accountPhone={accountPhone}
+              authenticated={authenticated}
+              syncToProfile={syncProfile}
+              onSyncToProfileChange={setSyncProfile}
+              saving={profileSaving}
+              savedFeedback={profileSavedToast}
+              onSaveNow={() => {
+                if (!currentComposedPhone) return;
+                void persistContact({ name, email, phone: currentComposedPhone, syncProfile: true }).then((ok) => {
+                  if (ok) {
+                    setProfileSavedToast(true);
+                    setTimeout(() => setProfileSavedToast(false), 3000);
+                  }
+                });
+              }}
+            />
           </div>
         </Field>
       </div>

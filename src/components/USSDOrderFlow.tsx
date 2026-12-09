@@ -7,6 +7,7 @@ import { CONTACT, IMAGES, ORANGE_MONEY_COMMERCE, MTN_MONEY, collectionFee, isAlt
 import IwopayDebitForm from "@/components/IwopayDebitForm";
 import PaymentProofField, { PROOF_REQUIRED_MESSAGE, proofHelpWhatsApp, uploadPaymentProof } from "@/components/PaymentProofField";
 import PayInstruction from "@/components/PayInstruction";
+import { useAccountContact } from "@/lib/useAccountContact";
 
 export interface MerchantInfo {
   merchant: string;
@@ -151,14 +152,15 @@ export default function USSDOrderFlow({
   style,
   children,
 }: USSDOrderFlowProps) {
+  const { accountName } = useAccountContact();
   const [open, setOpen]           = useState(false);
   const [step, setStep]           = useState<"choose" | "ussd">("choose");
   const [selectedOp, setSelectedOp] = useState<PayOp | null>(null);
-  const [prenom, setPrenom]       = useState(prefillPrenom ?? "");
   const [payLine, setPayLine]     = useState("");
   const [proofFile, setProofFile] = useState<File | null>(null);
   const [proofError, setProofError] = useState("");
   const [proofBusy, setProofBusy] = useState(false);
+  const resolvedPrenom = accountName || prefillPrenom?.trim() || "Client";
 
   const payableIds = availableOps ?? (["orange", "mtn", "iwopay", "gimac", "paypal", "crypto"] as const);
   const ops: OperatorConfig[] = OPERATORS
@@ -179,7 +181,6 @@ export default function USSDOrderFlow({
 
   function handleOpen() {
     if (onBeforeOpen && !onBeforeOpen()) return;
-    setPrenom(prefillPrenom ?? "");
     // Un seul opérateur disponible → on saute l'étape de sélection
     if (payableIds.length === 1) {
       const only = payableIds[0];
@@ -221,27 +222,21 @@ export default function USSDOrderFlow({
 
   async function handleConfirm() {
     if (!opConfig) return;
-    if (manualProofRequired(opConfig.id)) {
-      if (!proofFile) {
-        setProofError(PROOF_REQUIRED_MESSAGE);
-        return;
-      }
+    if (manualProofRequired(opConfig.id) && proofFile) {
       const orderId = getOrderId?.().trim();
-      if (!orderId) {
-        setProofError(PROOF_REQUIRED_MESSAGE);
-        return;
-      }
-      setProofBusy(true);
-      try {
-        await uploadPaymentProof(orderId, proofFile);
-      } catch (error) {
-        setProofError(error instanceof Error ? error.message : PROOF_REQUIRED_MESSAGE);
+      if (orderId) {
+        setProofBusy(true);
+        try {
+          await uploadPaymentProof(orderId, proofFile);
+        } catch (error) {
+          setProofError(error instanceof Error ? error.message : PROOF_REQUIRED_MESSAGE);
+          setProofBusy(false);
+          return;
+        }
         setProofBusy(false);
-        return;
       }
-      setProofBusy(false);
     }
-    const p = prenom.trim() || "Client";
+    const p = resolvedPrenom;
     track("whatsapp_open", { context: title, operator: opConfig.label });
     const body = getMsg();
     const opLine = `\nPaiement via : ${opConfig.label}${payLine ? `\n${payLine}` : ""}`;
@@ -371,20 +366,6 @@ export default function USSDOrderFlow({
                   error={proofError}
                   onFile={(file) => { setProofFile(file); setProofError(""); }}
                 />
-                <div className="flex flex-col gap-1.5">
-                  <label className="text-xs font-black uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
-                    Votre prénom *
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="Jean-Paul, Aminata…"
-                    value={prenom}
-                    onChange={e => setPrenom(e.target.value)}
-                    maxLength={50}
-                    className="w-full px-4 py-3 rounded-2xl text-white text-sm outline-none"
-                    style={{ background: "var(--bg-card)", border: "1px solid var(--border)" }}
-                  />
-                </div>
                 <button
                   type="button"
                   onClick={handleConfirm}
@@ -468,12 +449,12 @@ export default function USSDOrderFlow({
                     </div>
                   </div>
 
-                  {/* Alerte screenshot */}
+                  {/* Note screenshot optionnel */}
                   <div
                     className="rounded-xl p-3 text-xs"
-                    style={{ background: "#EF444415", border: "1px solid #EF444433", color: "#FCA5A5" }}
+                    style={{ background: "rgba(201,168,76,0.1)", border: "1px solid rgba(201,168,76,0.3)", color: "var(--text-secondary)" }}
                   >
-                    ⚠️ Joignez la capture du paiement. Sans fichier, la commande ne part pas.
+                    ℹ️ Capture optionnelle : joignez-la ici si vous l&apos;avez déjà, ou envoyez-la directement sur WhatsApp.
                   </div>
                 </div>
 
@@ -482,22 +463,6 @@ export default function USSDOrderFlow({
                   error={proofError}
                   onFile={(file) => { setProofFile(file); setProofError(""); }}
                 />
-
-                {/* Prénom */}
-                <div className="flex flex-col gap-1.5">
-                  <label className="text-xs font-black uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
-                    Votre prénom *
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="Jean-Paul, Aminata…"
-                    value={prenom}
-                    onChange={e => setPrenom(e.target.value)}
-                    maxLength={50}
-                    className="w-full px-4 py-3 rounded-2xl text-white text-sm outline-none"
-                    style={{ background: "var(--bg-card)", border: "1px solid var(--border)" }}
-                  />
-                </div>
 
                 {/* Boutons */}
                 <div className="flex flex-col gap-2">

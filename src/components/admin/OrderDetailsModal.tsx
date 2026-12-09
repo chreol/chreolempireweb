@@ -243,13 +243,21 @@ export default function OrderDetailsModal({
 
   return (
     <>
-    <Modal title={`Commande #${order.id.slice(-8).toUpperCase()}`} onClose={onClose}>
+    <Modal title={`Commande : #${order.id.slice(-8).toUpperCase()}`} onClose={onClose}>
+      {presented.actionRequired && (
+        <div
+          className="mb-3 rounded-xl px-4 py-3 text-sm font-black text-white"
+          style={{ background: "rgba(37, 211, 102, 0.14)", border: "1.5px solid rgba(37, 211, 102, 0.55)" }}
+        >
+          {presented.actionRequired}
+        </div>
+      )}
       <div className="mb-3 rounded-xl px-4 py-3" style={{ background: "rgba(197,154,74,0.12)", border: "1px solid var(--gold)" }}>
         <div className="flex items-center justify-between gap-3">
           <span className="text-xs font-bold uppercase tracking-wider" style={{ color: "var(--text-secondary)" }}>
             {isPayout ? "Montant à décaisser (à envoyer au client)" : "Montant à encaisser (Frais inclus)"}
           </span>
-          <span className="text-lg font-black tabular-nums" style={{ color: "var(--gold)" }}>{(isPayout ? payoutAmount : depositAmount).toLocaleString("fr-FR")} FCFA</span>
+          <span className="text-2xl font-black tabular-nums" style={{ color: "var(--gold)" }}>{(isPayout ? payoutAmount : depositAmount).toLocaleString("fr-FR")} FCFA</span>
         </div>
         {!isPayout && operatorFeeInfo && (
           <p className="mt-1 text-[11px] tabular-nums" style={{ color: "var(--text-muted)" }}>
@@ -259,11 +267,11 @@ export default function OrderDetailsModal({
       </div>
       <dl className="flex flex-col gap-2 text-sm">
         {[
-          ["ID", order.id],
+          ["ID interne", order.id],
           ["Nom", order.client_name || "—"],
           ["Email", order.client_email || "—"],
           ["Téléphone", order.client_phone || "—"],
-          ["Moyen de paiement", order.payment_method || "—"],
+          [presented.paymentLabelTitle, presented.operatorLabel || order.payment_method || "—"],
           ["Date", dateLabel],
         ].map(([label, value]) => (
           <div key={label} className="flex justify-between gap-3">
@@ -288,43 +296,57 @@ export default function OrderDetailsModal({
           const qty = Number(row.qty ?? 1);
           const price = Number(row.price ?? row.amount ?? 0);
           return (
-            <div key={i} className="flex justify-between gap-3 text-sm py-1" style={{ borderBottom: "1px solid var(--border)", color: "var(--text-secondary)" }}>
-              <span>{String(row.name ?? "Article")} ×{qty}</span>
-              <span className="font-bold" style={{ color: "var(--gold)", fontVariantNumeric: "tabular-nums" }}>
-                {(price * (Number.isFinite(qty) ? qty : 1)).toLocaleString("fr-FR")} F
-              </span>
+            <div key={i} className="py-1" style={{ borderBottom: "1px solid var(--border)" }}>
+              <div className="flex justify-between gap-3 text-sm" style={{ color: "var(--text-secondary)" }}>
+                <span>{String(row.name ?? "Article")} ×{qty}</span>
+                <span className="font-bold" style={{ color: "var(--gold)", fontVariantNumeric: "tabular-nums" }}>
+                  {(price * (Number.isFinite(qty) ? qty : 1)).toLocaleString("fr-FR")} FCFA
+                </span>
+              </div>
+              {i === 0 && presented.valueLabel && (
+                <p className="mt-1 text-xs" style={{ color: "var(--text-muted)" }}>
+                  valeur: <span className="font-bold text-white">{presented.valueLabel}</span>
+                </p>
+              )}
             </div>
           );
         })}
       </div>
 
-      <section className="mt-4 rounded-2xl p-4" style={{ background: "#111111", boxShadow: "0 0 0 1px rgba(255,255,255,0.08)" }}>
-        <p className="text-xs font-bold uppercase tracking-wider mb-3" style={{ color: "var(--text-muted)" }}>Informations de paiement</p>
-        <p className="text-sm text-white"><span style={{ color: "var(--text-muted)" }}>Mode choisi : </span><strong>{String(details.payment_label || order.payment_method || "—")}</strong></p>
-        <p className="mt-2 text-sm text-white"><span style={{ color: "var(--text-muted)" }}>Procédure affichée au client : </span>{procedure || "—"}</p>
-        <p className="mt-3 text-sm font-black text-white" style={{ fontVariantNumeric: "tabular-nums" }}>
-          {isPayout
-            ? `Montant à décaisser (à envoyer au client) : ${payoutAmount.toLocaleString("fr-FR")} FCFA`
-            : `Montant à encaisser (frais inclus) : ${Number(order.total || 0).toLocaleString("fr-FR")} FCFA`}
-        </p>
-        {!isPayout && (
+      {presented.showCollectionPaymentBox ? (
+        <section className="mt-4 rounded-2xl p-4" style={{ background: "#111111", boxShadow: "0 0 0 1px rgba(255,255,255,0.08)" }}>
+          <p className="text-xs font-bold uppercase tracking-wider mb-3" style={{ color: "var(--text-muted)" }}>Informations de paiement</p>
+          <p className="text-sm text-white"><span style={{ color: "var(--text-muted)" }}>Mode choisi : </span><strong>{String(details.payment_label || order.payment_method || "—")}</strong></p>
+          <p className="mt-2 text-sm text-white"><span style={{ color: "var(--text-muted)" }}>Procédure affichée au client : </span>{procedure || "—"}</p>
+          <p className="mt-3 text-sm font-black text-white" style={{ fontVariantNumeric: "tabular-nums" }}>
+            Montant à encaisser (frais inclus) : {Number(order.total || 0).toLocaleString("fr-FR")} FCFA
+          </p>
           <p className="mt-1 text-sm text-white/80" style={{ fontVariantNumeric: "tabular-nums" }}>{feeTitle} : {Number.isFinite(fee) ? fee.toLocaleString("fr-FR") : "0"} FCFA</p>
-        )}
-        <TransactionReceipt presented={presented} compact />
-        {proof ? (
-          <a href={proof} target="_blank" rel="noopener noreferrer" className="mt-3 inline-flex min-h-11 items-center rounded-full px-4 text-sm font-black text-black" style={{ background: "var(--gold)" }}>
-            Voir la capture
-          </a>
-        ) : (
-          <p className="mt-3 text-xs text-amber-200">Aucune capture jointe.</p>
-        )}
-      </section>
+          <TransactionReceipt presented={presented} compact />
+          {proof ? (
+            <a href={proof} target="_blank" rel="noopener noreferrer" className="mt-3 inline-flex min-h-11 items-center rounded-full px-4 text-sm font-black text-black" style={{ background: "var(--gold)" }}>
+              Voir la capture
+            </a>
+          ) : (
+            <p className="mt-3 text-xs text-amber-200">Aucune capture jointe.</p>
+          )}
+        </section>
+      ) : (
+        <>
+          <TransactionReceipt presented={presented} compact />
+          {proof && (
+            <a href={proof} target="_blank" rel="noopener noreferrer" className="mt-3 inline-flex min-h-11 items-center rounded-full px-4 text-sm font-black text-black" style={{ background: "var(--gold)" }}>
+              Voir la capture
+            </a>
+          )}
+        </>
+      )}
 
-      <p className="text-xs mt-3 break-all" style={{ color: "var(--text-muted)" }}>
-        Lien source : {sourceUrl
-          ? <a href={sourceUrl} target="_blank" rel="noopener noreferrer" className="underline" style={{ color: "var(--gold)" }}>{sourceUrl}</a>
-          : "—"}
-      </p>
+      {sourceUrl && (
+        <p className="text-xs mt-3 break-all" style={{ color: "var(--text-muted)" }}>
+          Lien source : <a href={sourceUrl} target="_blank" rel="noopener noreferrer" className="underline" style={{ color: "var(--gold)" }}>{sourceUrl}</a>
+        </p>
+      )}
 
       <label className="block mt-4 text-xs font-bold" style={{ color: "var(--text-muted)" }}>
         STATUT

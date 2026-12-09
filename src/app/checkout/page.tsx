@@ -2,7 +2,6 @@
 
 import { useSearchParams, useRouter } from "next/navigation";
 import { useState, Suspense, useRef, useEffect } from "react";
-import { useSession } from "next-auth/react";
 import Image from "next/image";
 import Link from "next/link";
 import { CONTACT, IMAGES, ORANGE_MONEY_COMMERCE, MTN_MONEY, collectionFee, collectionFeeLabel, isAltPay, manualProofRequired } from "@/lib/services";
@@ -13,6 +12,8 @@ import { useLanguage } from "@/contexts/LanguageContext";
 import { makeId } from "@/lib/uid";
 import { composePhone, phoneFieldError } from "@/lib/cmPhone";
 import PhoneFields from "@/components/PhoneFields";
+import PhoneVerifyNotice from "@/components/PhoneVerifyNotice";
+import { useAccountContact } from "@/lib/useAccountContact";
 import IwopayDebitForm from "@/components/IwopayDebitForm";
 import PayInstruction from "@/components/PayInstruction";
 import { trackGa } from "@/lib/ga";
@@ -109,8 +110,17 @@ const OPERATORS = [
 ];
 
 function CheckoutInner() {
-  const { data: session } = useSession();
-  const sessionUserId = (session?.user as { id?: string } | undefined)?.id?.trim() || null;
+  const {
+    authenticated,
+    sessionUserId,
+    accountName,
+    accountEmail,
+    accountPhone,
+    accountDial,
+    accountLocalPhone,
+    profileSaving,
+    persistContact,
+  } = useAccountContact();
   const params = useSearchParams();
   const router = useRouter();
   const { t } = useLanguage();
@@ -124,11 +134,13 @@ function CheckoutInner() {
   const [step, setStep]             = useState<"choose" | "ussd">("choose");
   const [selectedOp, setSelectedOp] = useState<"orange" | "mtn" | "iwopay" | "gimac" | "paypal" | "crypto" | null>(null);
   const [payLine, setPayLine] = useState("");
-  const [email, setEmail]           = useState("");
+  const [emailInput, setEmailInput]           = useState<string | null>(null);
   const [emailError, setEmailError] = useState(false);
-  const [dial, setDial]             = useState("+237");
-  const [localPhone, setLocalPhone] = useState("");
+  const [dialInput, setDialInput]             = useState<string | null>(null);
+  const [localPhoneInput, setLocalPhoneInput] = useState<string | null>(null);
   const [phoneError, setPhoneError] = useState("");
+  const [syncProfile, setSyncProfile] = useState(true);
+  const [profileSavedToast, setProfileSavedToast] = useState(false);
   const [orderId]                   = useState(() => makeId("CE"));
   const [procedureOpen, setProcedureOpen] = useState(false);
   const [proofFile, setProofFile]   = useState<File | null>(null);
@@ -137,6 +149,14 @@ function CheckoutInner() {
   const [successModalOpen, setSuccessModalOpen] = useState(false);
   const opConfig = OPERATORS.find(o => o.id === selectedOp);
   const notifiedRef = useRef(false);
+
+  const email = emailInput ?? accountEmail;
+  const dial = dialInput ?? accountDial;
+  const localPhone = localPhoneInput ?? accountLocalPhone;
+  const currentComposedPhone = composePhone(dial, localPhone) ?? "";
+  const setEmail = (val: string) => setEmailInput(val);
+  const setDial = (val: string) => setDialInput(val);
+  const setLocalPhone = (val: string) => setLocalPhoneInput(val);
 
   useEffect(() => {
     if (!Number.isFinite(amount) || amount <= 0) return;
@@ -157,13 +177,19 @@ function CheckoutInner() {
   function sendNotification(opLabel: string, amount: number, fee: number, clientPhone: string) {
     const due = amount + fee;
     const normalizedEmail = email.toLowerCase().trim();
+    void persistContact({
+      name: accountName || normalizedEmail.split("@")[0],
+      email: normalizedEmail,
+      phone: clientPhone,
+      syncProfile,
+    });
     fetch("/api/notify-order", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         orderId: orderId,
         userId: sessionUserId,
-        clientName: normalizedEmail.split("@")[0],
+        clientName: accountName || normalizedEmail.split("@")[0],
         clientEmail: normalizedEmail,
         clientPhone,
         paymentMethod: opLabel,
@@ -184,7 +210,9 @@ function CheckoutInner() {
       return;
     }
     if (!proofFile) {
-      setProofError(PROOF_REQUIRED_MESSAGE);
+      window.open(`https://wa.me/${CONTACT.whatsapp}?text=${buildWAMsg()}`, "_blank", "noopener,noreferrer");
+      setProcedureOpen(false);
+      setSuccessModalOpen(true);
       return;
     }
     setProofBusy(true);
@@ -272,6 +300,24 @@ function CheckoutInner() {
               error={phoneError}
               onDial={value => { setDial(value); setPhoneError(""); }}
               onLocal={value => { setLocalPhone(value); setPhoneError(""); }}
+            />
+            <PhoneVerifyNotice
+              currentPhone={currentComposedPhone}
+              accountPhone={accountPhone}
+              authenticated={authenticated}
+              syncToProfile={syncProfile}
+              onSyncToProfileChange={setSyncProfile}
+              saving={profileSaving}
+              savedFeedback={profileSavedToast}
+              onSaveNow={() => {
+                if (!currentComposedPhone) return;
+                void persistContact({ name: accountName, email, phone: currentComposedPhone, syncProfile: true }).then((ok) => {
+                  if (ok) {
+                    setProfileSavedToast(true);
+                    setTimeout(() => setProfileSavedToast(false), 3000);
+                  }
+                });
+              }}
             />
           </div>
 
@@ -447,8 +493,8 @@ function CheckoutInner() {
             </div>
 
             {/* Alerte */}
-            <div className="rounded-xl p-4 text-sm" style={{ background: "#EF444415", border: "1px solid #EF444433", color: "#FCA5A5" }}>
-              ⚠️ {t("co.alert")}
+            <div className="rounded-xl p-4 text-sm" style={{ background: "rgba(201,168,76,0.1)", border: "1px solid rgba(201,168,76,0.3)", color: "var(--text-secondary)" }}>
+              ℹ️ Capture optionnelle : joignez votre preuve ci-dessous ou envoyez-la directement sur WhatsApp.
             </div>
           </div>
 

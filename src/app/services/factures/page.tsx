@@ -1,13 +1,15 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { useSession } from "next-auth/react";
 import Image from "next/image";
 import { track } from "@vercel/analytics";
 import { motion, AnimatePresence } from "framer-motion";
-import { FACTURE_BILLERS, FACTURE_COMMISSION, MOMO_OPERATORS, IMAGES } from "@/lib/services";
-import USSDOrderFlow, { type PaymentChoice } from "@/components/USSDOrderFlow";
-import PaymentMethodSelector, { resolvePaymentMethod } from "@/components/PaymentMethodSelector";
+import { FACTURE_BILLERS, FACTURE_COMMISSION, MOMO_OPERATORS, IMAGES, collectionFee, collectionFeeLabel } from "@/lib/services";
+import WAPopover from "@/components/WAPopover";
+import PaymentMethodSelector, { PAYMENT_LABELS, resolvePaymentMethod } from "@/components/PaymentMethodSelector";
+import PaymentProofField from "@/components/PaymentProofField";
+import OrderSuccessModal from "@/components/checkout/OrderSuccessModal";
+import { submitDirectOrder } from "@/lib/directOrder";
 import RelatedServices from "@/components/RelatedServices";
 import { useHistory } from "@/contexts/HistoryContext";
 import { useToast } from "@/components/Toast";
@@ -16,6 +18,9 @@ import { useCart } from "@/contexts/CartContext";
 import FAQ from "@/components/FAQ";
 import StepGuide from "@/components/StepGuide";
 import { Field } from "@/components/FormField";
+import PhoneVerifyNotice from "@/components/PhoneVerifyNotice";
+import { useAccountContact } from "@/lib/useAccountContact";
+import { makeId } from "@/lib/uid";
 
 // FAQ en français pour le JSON-LD SEO
 const FAQ_FR = [
@@ -36,8 +41,16 @@ type IdType = "phone" | "decoder";
 
 export default function FacturesPage() {
   useEffect(() => { track("service_view", { service: "factures" }); }, []);
-  const { data: session } = useSession();
-  const sessionUserId = (session?.user as { id?: string } | undefined)?.id?.trim() || null;
+  const {
+    authenticated,
+    sessionUserId,
+    accountName,
+    accountEmail,
+    accountPhone,
+    accountLocalPhone,
+    profileSaving,
+    persistContact,
+  } = useAccountContact();
   const { addEntry } = useHistory();
   const { showToast } = useToast();
   const { t } = useLanguage();
@@ -61,31 +74,49 @@ export default function FacturesPage() {
   const [tab, setTab]       = useState<Tab>("factures");
   const [cartDialog, setCartDialog] = useState(false);
   const [payOp, setPayOp]   = useState<string | null>(null);
+  const [payLine, setPayLine] = useState("");
+  const [proofFile, setProofFile] = useState<File | null>(null);
+  const [showModal, setShowModal] = useState(false);
+  const [submittedOrderId, setSubmittedOrderId] = useState<string | null>(null);
+  const [syncProfile, setSyncProfile] = useState(true);
+  const [profileSavedToast, setProfileSavedToast] = useState(false);
 
   /* --- Shared --- */
-  const [email, setEmail]     = useState("");
+  const [emailInput, setEmailInput]     = useState<string | null>(null);
 
   /* --- Factures form --- */
   const [biller, setBiller]   = useState<string | null>(null);
   const [idType, setIdType]   = useState<IdType>("phone");
   const [identifier, setIdentifier] = useState("");
-  const [contactPhone, setContactPhone] = useState("");
+  const [contactPhoneInput, setContactPhoneInput] = useState<string | null>(null);
   const [amount, setAmount]   = useState("");
   const [facErrors, setFacErrors] = useState<Record<string, string>>({});
 
   /* --- MoMo exchange form --- */
   const [srcOp, setSrcOp]     = useState("orange");
-  const [srcPhone, setSrcPhone] = useState("");
+  const [srcPhoneInput, setSrcPhoneInput] = useState<string | null>(null);
   const [dstOp, setDstOp]     = useState("mtn");
   const [dstPhone, setDstPhone] = useState("");
   const [momoAmt, setMomoAmt] = useState("");
   const [momoErrors, setMomoErrors] = useState<Record<string, string>>({});
 
+  const defaultLocal9 = accountLocalPhone.slice(0, 9);
+  const email = emailInput ?? accountEmail;
+  const contactPhone = contactPhoneInput ?? defaultLocal9;
+  const srcPhone = srcPhoneInput ?? defaultLocal9;
+  const activeFactureLocalPhone = tab === "factures"
+    ? (idType === "decoder" ? contactPhone : (idType === "phone" && identifier.trim() ? identifier : defaultLocal9))
+    : srcPhone;
+  const currentComposedPhone = activeFactureLocalPhone.trim() ? `+237${activeFactureLocalPhone.replace(/\D/g, "").slice(0, 9)}` : "";
+  const setEmail = (val: string) => setEmailInput(val);
+  const setContactPhone = (val: string) => setContactPhoneInput(val);
+  const setSrcPhone = (val: string) => setSrcPhoneInput(val);
+
   /* === Factures logic === */
   const numFacAmt = parseInt(amount) || 0;
   const totalFacture = numFacAmt + FACTURE_COMMISSION;
 
-  function validateFacture() {
+  function validateFacture(requirePayOp = false) {
     const e: Record<string, string> = {};
     if (!biller) e.biller = t("fa.choose_biller");
     const idD = identifier.replace(/\D/g, "").replace(/^237/, "");
@@ -97,6 +128,7 @@ export default function FacturesPage() {
     }
     if (!amount || numFacAmt < 500) e.amount = t("fa.amount_min500");
     if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) e.email = t("err.email_valid");
+    if (requirePayOp && (!payOp || !PAYMENT_LABELS[payOp])) e.payOp = "Opérateur de paiement requis";
     setFacErrors(e);
     return Object.keys(e).length === 0;
   }
@@ -104,12 +136,12 @@ export default function FacturesPage() {
   function buildFactureMsgPlain() {
     const billerName = FACTURE_BILLERS.find(b => b.id === biller)?.name ?? biller;
     const ref = orderIdRef.current ? ` — Réf #${orderIdRef.current.slice(-8).toUpperCase()}` : "";
-    const pay = payOp ? `\nPaiement : ${resolvePaymentMethod(payOp)}` : "";
+    const pay = payOp ? `\nPaiement : ${resolvePaymentMethod(payOp)}${payLine ? `\n${payLine}` : ""}` : "";
     return `📋 PAIEMENT FACTURE${ref}\nFournisseur : ${billerName}\nIdentifiant : ${identifier} (${idType === "phone" ? "téléphone" : "décodeur"})\nMontant facture : ${numFacAmt.toLocaleString("fr-FR")} FCFA\nCommission : ${FACTURE_COMMISSION} FCFA\nTotal à payer : ${totalFacture.toLocaleString("fr-FR")} FCFA${pay}`;
   }
 
   function handleFactureBeforeOpen() {
-    const ok = validateFacture();
+    const ok = validateFacture(true);
     if (!ok) { showToast(t("err.fix"), "error"); return false; }
     const billerName = FACTURE_BILLERS.find(b => b.id === biller)?.name ?? "";
     addEntry({
@@ -119,26 +151,38 @@ export default function FacturesPage() {
       currency: "FCFA",
       status: "pending",
     });
-    if (!orderIdRef.current) orderIdRef.current = `facture-${biller}-${Date.now()}`;
+    if (!orderIdRef.current) orderIdRef.current = makeId(`facture-${biller}`);
+    void notifyFacture();
     return true;
   }
 
-  function notifyFacture(choice: PaymentChoice) {
+  async function notifyFacture() {
     const billerName = FACTURE_BILLERS.find(b => b.id === biller)?.name ?? "";
-    const id = orderIdRef.current || `facture-${biller}-${Date.now()}`;
+    const id = orderIdRef.current || makeId(`facture-${biller}`);
     orderIdRef.current = id;
-    const paysByMomo = choice.id === "mtn" || choice.id === "orange";
-    fetch("/api/notify-order", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        orderId: id,
+    setSubmittedOrderId(id);
+    const selectedOpId = payOp ?? "";
+    const methodLabel = PAYMENT_LABELS[selectedOpId] ?? "Via WhatsApp";
+    const paysByMomo = selectedOpId === "mtn" || selectedOpId === "orange";
+    const opFee = collectionFee(totalFacture, selectedOpId);
+    const resolvedName = accountName || email.split("@")[0];
+    const usedPhone = (idType === "phone" ? identifier : contactPhone).replace(/\D/g, "");
+    void persistContact({
+      name: resolvedName,
+      email,
+      phone: usedPhone ? `+237${usedPhone.slice(-9)}` : undefined,
+      syncProfile,
+    });
+    const res = await submitDirectOrder({
+      orderId: id,
+      proofFile,
+      payload: {
         userId: sessionUserId,
-        clientName: email.split("@")[0],
+        clientName: resolvedName,
         clientEmail: email,
-        clientPhone: (idType === "phone" ? identifier : contactPhone).replace(/\D/g, ""),
-        paymentMethod: choice.label,
-        collectionOperator: paysByMomo ? choice.id : undefined,
+        clientPhone: usedPhone,
+        paymentMethod: methodLabel,
+        collectionOperator: paysByMomo ? selectedOpId : undefined,
         items: [{
           name: `Facture ${billerName}`,
           qty: 1,
@@ -146,12 +190,18 @@ export default function FacturesPage() {
           amount: `${numFacAmt.toLocaleString("fr-FR")} FCFA`,
           details: `Identifiant : ${identifier} (${idType === "phone" ? "téléphone" : "décodeur"})`,
         }],
-        total: totalFacture,
+        total: totalFacture + opFee,
+        serviceTotal: totalFacture,
+        operatorFee: opFee > 0 ? opFee : undefined,
+        operatorFeeLabel: opFee > 0 ? collectionFeeLabel(selectedOpId) : undefined,
         commission: FACTURE_COMMISSION,
         commissionLabel: "Commission service",
         sourceUrl: window.location.href,
-      }),
-    }).catch(() => {});
+      },
+    });
+    if (!res.ok && res.error) {
+      showToast(res.error, "error");
+    }
   }
 
   /* === MoMo exchange logic === */
@@ -189,27 +239,35 @@ export default function FacturesPage() {
       currency: "FCFA",
       status: "pending",
     });
-    if (!orderIdRef.current) orderIdRef.current = `momo-${srcOp}-${dstOp}-${Date.now()}`;
+    if (!orderIdRef.current) orderIdRef.current = makeId(`momo-${srcOp}-${dstOp}`);
+    void notifyMomo();
     return true;
   }
 
-  function notifyMomo(choice: PaymentChoice) {
+  async function notifyMomo() {
     const srcName = MOMO_OPERATORS.find(o => o.id === srcOp)?.name ?? srcOp;
     const dstName = MOMO_OPERATORS.find(o => o.id === dstOp)?.name ?? dstOp;
-    const id = orderIdRef.current || `momo-${srcOp}-${dstOp}-${Date.now()}`;
+    const id = orderIdRef.current || makeId(`momo-${srcOp}-${dstOp}`);
     orderIdRef.current = id;
-    const paysByMomo = choice.id === "mtn" || choice.id === "orange";
-    fetch("/api/notify-order", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        orderId: id,
+    setSubmittedOrderId(id);
+    const paysByMomo = srcOp === "mtn" || srcOp === "orange";
+    const resolvedName = accountName || email.split("@")[0];
+    void persistContact({
+      name: resolvedName,
+      email,
+      phone: srcPhone ? `+237${srcPhone.replace(/\D/g, "").slice(-9)}` : undefined,
+      syncProfile,
+    });
+    const res = await submitDirectOrder({
+      orderId: id,
+      proofFile,
+      payload: {
         userId: sessionUserId,
-        clientName: email.split("@")[0],
+        clientName: resolvedName,
         clientEmail: email,
         clientPhone: srcPhone,
-        paymentMethod: choice.label,
-        collectionOperator: paysByMomo ? choice.id : undefined,
+        paymentMethod: srcName,
+        collectionOperator: paysByMomo ? srcOp : undefined,
         items: [{
           name: `Échange MoMo ${srcName} → ${dstName}`,
           qty: 1,
@@ -219,8 +277,11 @@ export default function FacturesPage() {
         }],
         total: numMomoAmt,
         sourceUrl: window.location.href,
-      }),
-    }).catch(() => {});
+      },
+    });
+    if (!res.ok && res.error) {
+      showToast(res.error, "error");
+    }
   }
 
   const inputCls  = "w-full px-4 py-3 rounded-2xl text-white text-sm outline-none";
@@ -340,6 +401,24 @@ export default function FacturesPage() {
                     style={{ paddingLeft: 0 }}
                   />
                 </div>
+                <PhoneVerifyNotice
+                  currentPhone={currentComposedPhone}
+                  accountPhone={accountPhone}
+                  authenticated={authenticated}
+                  syncToProfile={syncProfile}
+                  onSyncToProfileChange={setSyncProfile}
+                  saving={profileSaving}
+                  savedFeedback={profileSavedToast}
+                  onSaveNow={() => {
+                    if (!currentComposedPhone) return;
+                    void persistContact({ name: accountName, email, phone: currentComposedPhone, syncProfile: true }).then((ok) => {
+                      if (ok) {
+                        setProfileSavedToast(true);
+                        setTimeout(() => setProfileSavedToast(false), 3000);
+                      }
+                    });
+                  }}
+                />
               </Field>
             )}
 
@@ -390,8 +469,18 @@ export default function FacturesPage() {
               </motion.div>
             )}
 
-            {/* Mode de paiement préféré (optionnel) */}
-            <PaymentMethodSelector value={payOp} onChange={setPayOp} />
+            {/* Moyen de paiement inline */}
+            <PaymentMethodSelector
+              value={payOp}
+              onChange={(opId) => { setPayOp(opId); setFacErrors(p => ({ ...p, payOp: "" })); }}
+              amount={totalFacture}
+              motif="Paiement facture"
+              required
+              error={facErrors.payOp}
+              proofFile={proofFile}
+              onProofFile={setProofFile}
+              onInstructionLine={setPayLine}
+            />
 
             <div className="flex gap-2 items-stretch">
               {/* Cart button → mini dialog */}
@@ -449,17 +538,17 @@ export default function FacturesPage() {
                 )}
               </div>
 
-              <USSDOrderFlow getOrderId={() => orderIdRef.current}
-                total={totalFacture}
-                getMsg={buildFactureMsgPlain}
+              <WAPopover
                 onBeforeOpen={handleFactureBeforeOpen}
-                onOperatorSelected={notifyFacture}
+                onAfterSend={() => setShowModal(true)}
+                getMsg={buildFactureMsgPlain}
+                prefillPrenom={email.split("@")[0]}
                 className="flex-1 py-4 rounded-full font-black text-white text-sm flex items-center justify-center gap-2 transition-[opacity,transform] duration-150 ease-out hover:opacity-85 active:scale-[0.96]"
                 style={{ background: "#25D366" }}
               >
                 <Image src={IMAGES.whatsapp} alt="" width={18} height={18} unoptimized className="shrink-0" />
                 {t("fa.order")}
-              </USSDOrderFlow>
+              </WAPopover>
             </div>
           </motion.div>
         ) : (
@@ -510,6 +599,24 @@ export default function FacturesPage() {
                     className="flex-1 py-3 pr-4 bg-transparent text-white text-sm outline-none"
                   />
                 </div>
+                <PhoneVerifyNotice
+                  currentPhone={currentComposedPhone}
+                  accountPhone={accountPhone}
+                  authenticated={authenticated}
+                  syncToProfile={syncProfile}
+                  onSyncToProfileChange={setSyncProfile}
+                  saving={profileSaving}
+                  savedFeedback={profileSavedToast}
+                  onSaveNow={() => {
+                    if (!currentComposedPhone) return;
+                    void persistContact({ name: accountName, email, phone: currentComposedPhone, syncProfile: true }).then((ok) => {
+                      if (ok) {
+                        setProfileSavedToast(true);
+                        setTimeout(() => setProfileSavedToast(false), 3000);
+                      }
+                    });
+                  }}
+                />
               </Field>
             </div>
 
@@ -601,17 +708,25 @@ export default function FacturesPage() {
               </motion.div>
             )}
 
-            <USSDOrderFlow getOrderId={() => orderIdRef.current}
-              total={numMomoAmt}
-              getMsg={buildMomoMsgPlain}
+            <div className="rounded-2xl p-3.5" style={{ background: "var(--bg-card)", border: "1px solid var(--border)" }}>
+              <PaymentProofField
+                fileName={proofFile?.name ?? ""}
+                error=""
+                onFile={setProofFile}
+              />
+            </div>
+
+            <WAPopover
               onBeforeOpen={handleMomoBeforeOpen}
-              onOperatorSelected={notifyMomo}
+              onAfterSend={() => setShowModal(true)}
+              getMsg={buildMomoMsgPlain}
+              prefillPrenom={email.split("@")[0]}
               className="w-full py-4 rounded-full font-black text-white text-sm flex items-center justify-center gap-2 transition-[opacity,transform] duration-150 ease-out hover:opacity-85 active:scale-[0.96]"
               style={{ background: "#25D366" }}
             >
               <Image src={IMAGES.whatsapp} alt="" width={20} height={20} unoptimized className="shrink-0" />
               {t("fa.exchange_wa")}
-            </USSDOrderFlow>
+            </WAPopover>
           </motion.div>
         )}
       </AnimatePresence>
@@ -619,6 +734,11 @@ export default function FacturesPage() {
       <FAQ items={PAGE_FAQ} />
       <script type="application/ld+json" suppressHydrationWarning dangerouslySetInnerHTML={{ __html: JSON.stringify(PAGE_FAQ_SCHEMA) }} />
       <RelatedServices current="factures" />
+      <OrderSuccessModal
+        open={showModal}
+        orderId={submittedOrderId}
+        onClose={() => setShowModal(false)}
+      />
     </div>
   );
 }

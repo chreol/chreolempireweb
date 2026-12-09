@@ -1,15 +1,16 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { useSession } from "next-auth/react";
 import Image from "next/image";
 import { track } from "@vercel/analytics";
 import { motion, AnimatePresence } from "framer-motion";
-import { PAYPAL_RATES, PAYPAL_LIMITS, CRYPTO_WALLETS, MOMO_OPERATORS, IWOPAY_METHOD, PAYPAL_PAY_METHOD, CRYPTO_PAY_METHOD, IWOPAY_SCOPE, IMAGES, CONTACT, ORANGE_MONEY_COMMERCE, MTN_MONEY, collectionFee, collectionFeeLabel, isAltPay } from "@/lib/services";
-import { saveClientInfo } from "@/lib/clientInfo";
+import { PAYPAL_RATES, PAYPAL_LIMITS, CRYPTO_WALLETS, MOMO_OPERATORS, IMAGES, CONTACT, collectionFee, collectionFeeLabel, isAltPay } from "@/lib/services";
 import WAPopover from "@/components/WAPopover";
-import USSDOrderFlow, { type PaymentChoice } from "@/components/USSDOrderFlow";
+import PaymentMethodSelector from "@/components/PaymentMethodSelector";
+import PaymentProofField from "@/components/PaymentProofField";
 import PayInstruction from "@/components/PayInstruction";
+import OrderSuccessModal from "@/components/checkout/OrderSuccessModal";
+import { submitDirectOrder } from "@/lib/directOrder";
 import RelatedServices from "@/components/RelatedServices";
 import { useCart } from "@/contexts/CartContext";
 import { useHistory } from "@/contexts/HistoryContext";
@@ -19,6 +20,8 @@ import FAQ from "@/components/FAQ";
 import StepGuide from "@/components/StepGuide";
 import { Field, CalcRow } from "@/components/FormField";
 import { makeId } from "@/lib/uid";
+import PhoneVerifyNotice from "@/components/PhoneVerifyNotice";
+import { useAccountContact } from "@/lib/useAccountContact";
 
 // FAQ en français pour le JSON-LD SEO
 const FAQ_FR = [
@@ -106,8 +109,17 @@ function PaypalIdField({
 
 export default function PaypalPage() {
   useEffect(() => { track("service_view", { service: "paypal" }); }, []);
-  const { data: session } = useSession();
-  const sessionUserId = (session?.user as { id?: string } | undefined)?.id?.trim() || null;
+  const {
+    authenticated,
+    sessionUserId,
+    accountName,
+    accountEmail,
+    accountPhone,
+    accountDial,
+    accountLocalPhone,
+    profileSaving,
+    persistContact,
+  } = useAccountContact();
   const { addItem } = useCart();
   const { addEntry } = useHistory();
   const { showToast } = useToast();
@@ -119,35 +131,46 @@ export default function PaypalPage() {
   const [amount, setAmount]           = useState("");
   const [idFormat, setIdFormat]       = useState<"email" | "phone" | "paypalme">("email");
   const [paypalId, setPaypalId]       = useState("");
-  const [contactEmail, setContactEmail] = useState("");
+  const [contactEmailInput, setContactEmailInput] = useState<string | null>(null);
   const [momoOp, setMomoOp]           = useState<string | null>(null);
-  const [momoDialCode, setMomoDialCode] = useState("+237");
-  const [momoPhone, setMomoPhone]     = useState("");
+  const [momoDialInput, setMomoDialInput] = useState<string | null>(null);
+  const [momoPhoneInput, setMomoPhoneInput] = useState<string | null>(null);
+  const [syncProfile, setSyncProfile] = useState(true);
+  const [profileSavedToast, setProfileSavedToast] = useState(false);
   const [errors, setErrors]           = useState<Record<string, string>>();
   const [publicRef, setPublicRef]     = useState("");
   const [payoutWallet, setPayoutWallet] = useState("");
   const [payLine, setPayLine]         = useState("");
+  const [proofFile, setProofFile]     = useState<File | null>(null);
+  const [showModal, setShowModal]     = useState(false);
+  const [submittedOrderId, setSubmittedOrderId] = useState<string | null>(null);
+
+  const contactEmail = contactEmailInput ?? accountEmail;
+  const momoDialCode = momoDialInput ?? accountDial;
+  const momoPhone = momoPhoneInput ?? accountLocalPhone;
+  const currentComposedPhone = momoPhone.trim() ? `${momoDialCode}${momoPhone.replace(/\D/g, "")}` : "";
+  const setContactEmail = (val: string) => setContactEmailInput(val);
+  const setMomoDialCode = (val: string) => setMomoDialInput(val);
+  const setMomoPhone = (val: string) => setMomoPhoneInput(val);
 
   const AVAILABLE_OPS: readonly string[] = direction === "sell"
     ? ["orange", "mtn", "crypto"]
     : ["orange", "mtn", "iwopay", "gimac", "paypal", "crypto"];
   const PAY_CHOICES = [
     ...MOMO_OPERATORS.filter(o => o.id === "orange" || o.id === "mtn"),
-    IWOPAY_METHOD,
-    ...MOMO_OPERATORS.filter(o => o.id === "gimac"),
-    PAYPAL_PAY_METHOD,
-    CRYPTO_PAY_METHOD,
+    { id: "crypto", name: "Crypto", color: "#26A17B", image: IMAGES.crypto },
     ...MOMO_OPERATORS.filter(o => o.id === "eu" || o.id === "yoomee"),
   ];
 
   useEffect(() => {
-    if (!AVAILABLE_OPS.includes(momoOp ?? "")) setMomoOp(null);
-  }, [direction]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    const id = makeId(`paypal-${direction}`);
-    orderIdRef.current = id;
-    setPublicRef(id.slice(-8).toUpperCase());
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled || orderIdRef.current) return;
+      const id = makeId(`paypal-${direction}`);
+      orderIdRef.current = id;
+      setPublicRef(id.slice(-8).toUpperCase());
+    });
+    return () => { cancelled = true; };
   }, [direction]);
 
   const ID_FORMATS = [
@@ -173,9 +196,16 @@ export default function PaypalPage() {
   ];
 
   function switchDirection(d: "sell" | "buy") {
+    const nextOps = d === "sell"
+      ? ["orange", "mtn", "crypto"]
+      : ["orange", "mtn", "iwopay", "gimac", "paypal", "crypto"];
+    if (!nextOps.includes(momoOp ?? "")) setMomoOp(null);
+    const nextId = makeId(`paypal-${d}`);
+    orderIdRef.current = nextId;
+    setPublicRef(nextId.slice(-8).toUpperCase());
     setDirection(d); setAmount(""); setErrors(undefined);
     setInputCurrency(d === "sell" ? "EUR" : "FCFA");
-    setContactEmail(""); setPaypalId("");
+    setPaypalId("");
   }
 
   const numAmount = parseFloat(amount) || 0;
@@ -233,8 +263,9 @@ export default function PaypalPage() {
     const mpD = momoPhone.replace(/\D/g, "").replace(/^237/, "");
     const mpLen = momoDialCode === "+237" ? 9 : 6;
     if (mpD.length < mpLen) e.momoPhone = t("err.phone_invalid");
-    // L'achat en FCFA nécessite un moyen de paiement choisi (commission associée).
-    if (direction === "buy" && !momoOp) e.momoOp = "Opérateur de paiement requis";
+    // L'opérateur est obligatoire dans les deux sens :
+    // en vente pour savoir où verser les FCFA, en achat pour encaisser.
+    if (!momoOp) e.momoOp = direction === "sell" ? "Opérateur de réception requis" : "Opérateur de paiement requis";
     setErrors(e);
     return Object.keys(e).length === 0;
   }
@@ -263,9 +294,10 @@ export default function PaypalPage() {
     return `💳 ACHAT PAYPAL${ref}\nCompte PayPal (${idLabel}) : ${paypalId}\nMontant : ${buyFcfa.toLocaleString("fr-FR")} FCFA\n${feeLabel} : ${operatorFee.toLocaleString("fr-FR")} FCFA\nTotal payé : ${buyTotal.toLocaleString("fr-FR")} FCFA\nÀ recevoir : ${eurResult}€\nTaux : 1€ = ${buyRate} FCFA\n\n💰 Paiement\nOpérateur : ${op}${payDetail}`;
   }
 
-  async function sendNotification(choice?: PaymentChoice) {
-    const selectedOpId = choice?.id ?? momoOp ?? "";
-    const op = choice?.label ?? (PAY_CHOICES.find(o => o.id === selectedOpId)?.name ?? (selectedOpId || "Via WhatsApp"));
+  async function sendNotification() {
+    const selectedOpId = momoOp ?? "";
+    const op = PAY_CHOICES.find(o => o.id === selectedOpId)?.name
+      ?? (selectedOpId === "iwopay" ? "Iwopay" : selectedOpId === "gimac" ? "Gimac" : selectedOpId === "paypal" ? "PayPal" : selectedOpId || "Via WhatsApp");
     const paysByMomo = selectedOpId === "mtn" || selectedOpId === "orange";
     const phone = `${momoDialCode}${momoPhone}`.replace(/\D/g, "");
     if (!orderIdRef.current) {
@@ -273,20 +305,30 @@ export default function PaypalPage() {
       orderIdRef.current = id;
       setPublicRef(id.slice(-8).toUpperCase());
     }
-    const feeForChoice = direction === "buy" ? (choice ? choice.fee : operatorFee) : 0;
-    const totalForChoice = direction === "buy" ? (choice ? choice.due : buyTotal) : fcfaResult;
+    const orderId = orderIdRef.current;
+    setSubmittedOrderId(orderId);
+    const feeForChoice = direction === "buy" ? operatorFee : 0;
+    const totalForChoice = direction === "buy" ? buyTotal : fcfaResult;
     const cryptoWalletForOrder =
       selectedOpId === "crypto"
         ? (direction === "sell" ? payoutWallet.trim() : (CRYPTO_WALLETS.usdt?.TRC20 ?? ""))
         : undefined;
-    try {
-      const res = await fetch("/api/notify-order", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        orderId: orderIdRef.current,
+    const payoutDestination =
+      direction === "sell"
+        ? (selectedOpId === "crypto" ? payoutWallet.trim() : `${momoDialCode} ${momoPhone}`)
+        : undefined;
+    void persistContact({
+      name: accountName || effectiveEmail.split("@")[0],
+      email: effectiveEmail,
+      phone,
+      syncProfile,
+    });
+    const res = await submitDirectOrder({
+      orderId,
+      proofFile,
+      payload: {
         userId: sessionUserId,
-        clientName: effectiveEmail.split("@")[0] || "Client PayPal",
+        clientName: accountName || effectiveEmail.split("@")[0] || "Client PayPal",
         clientEmail: effectiveEmail,
         clientPhone: phone,
         paymentMethod: op,
@@ -306,8 +348,6 @@ export default function PaypalPage() {
         operatorFeeLabel: feeForChoice > 0 ? collectionFeeLabel(selectedOpId) : undefined,
         commission: feeForChoice > 0 ? feeForChoice : undefined,
         commissionLabel: feeForChoice > 0 ? collectionFeeLabel(selectedOpId) : undefined,
-        // Permet à l'email de distinguer une vente (le client envoie des €)
-        // d'un achat (le client règle en FCFA) et d'afficher les bonnes instructions.
         flow: direction,
         rate: direction === "sell" ? sellRate : buyRate,
         paypalId,
@@ -315,29 +355,27 @@ export default function PaypalPage() {
         paypalEmail: idFormat === "email" ? paypalId.trim() : effectiveEmail,
         eurAmount: direction === "sell" ? +displayEur.toFixed(2) : eurResult,
         payoutOperator: direction === "sell" ? op : undefined,
-        payoutPhone: direction === "sell" ? `${momoDialCode} ${momoPhone}` : undefined,
-        payoutTarget: `${op} · ${momoDialCode} ${momoPhone}`,
+        payoutPhone: payoutDestination,
+        beneficiaryName: direction === "sell" ? (accountName || effectiveEmail.split("@")[0] || "Client PayPal") : undefined,
+        payoutTarget: direction === "sell" ? `${op} · ${payoutDestination}` : `${op} · ${momoDialCode} ${momoPhone}`,
         cryptoWallet: cryptoWalletForOrder,
         cryptoNetwork: selectedOpId === "crypto" ? "TRC20" : undefined,
         sourceUrl: window.location.href,
-      }),
+      },
     });
-      const data = await res.json().catch(() => ({} as { error?: string; telegram?: number }));
-      if (!res.ok) {
-        showToast(typeof data.error === "string" ? data.error : "L'email de confirmation n'a pas pu partir.", "error");
-        return;
-      }
-      if (!data.telegram) {
-        console.warn("[paypal] email envoyé, Telegram non joint", data);
-      }
-    } catch {
-      showToast("Impossible de joindre le serveur de notification. Réessayez.", "error");
+    if (!res.ok && res.error) {
+      showToast(res.error, "error");
     }
   }
 
   function handleAddToCart() {
     if (!validate()) { showToast(t("err.fix"), "error"); return; }
-    saveClientInfo({ email: effectiveEmail, phone: momoPhone, dialCode: momoDialCode, name: effectiveEmail.split("@")[0] });
+    void persistContact({
+      name: accountName || effectiveEmail.split("@")[0],
+      email: effectiveEmail,
+      phone: `${momoDialCode}${momoPhone}`,
+      syncProfile,
+    });
     const op = PAY_CHOICES.find(o => o.id === (momoOp ?? ""))?.name ?? momoOp ?? "Via WhatsApp";
     addItem({
       id: makeId(`paypal-${direction}`),
@@ -505,45 +543,95 @@ export default function PaypalPage() {
             </div>
           )}
 
-          <Field label={direction === "sell" ? t("f.momo_receive") : t("f.momo_pay")} error={errors?.momoOp ?? errors?.momoPhone}>
-            <div className="flex flex-col gap-2">
-              <div className="grid grid-cols-2 gap-2">
-                {PAY_CHOICES.map(o => {
-                  const open = AVAILABLE_OPS.includes(o.id);
-                  const active = open && momoOp === o.id;
-                  return (
-                    <button
-                      type="button"
-                      key={o.id}
-                      disabled={!open}
-                      onClick={() => { if (open) setMomoOp(o.id); }}
-                      className="flex items-center gap-2 p-2.5 rounded-xl transition-all text-left disabled:cursor-not-allowed"
-                      style={{
-                        background: active ? o.color + "20" : "var(--bg-card)",
-                        border: `2px solid ${active ? o.color : "var(--border)"}`,
-                        opacity: open ? 1 : 0.55,
-                      }}
-                    >
-                      {o.image ? (
-                        <div className="relative w-7 h-7 rounded-lg overflow-hidden shrink-0">
-                          <Image src={o.image} alt={o.name} fill style={{ objectFit: "cover" }} unoptimized />
-                        </div>
-                      ) : (
-                        <div className="w-7 h-7 rounded-lg flex items-center justify-center font-black text-white text-[11px] shrink-0"
-                          style={{ background: o.color }}>{o.name.slice(0, 1)}</div>
-                      )}
-                      <span className="min-w-0">
-                        <span className="block text-[10px] font-bold leading-tight" style={{ color: active ? o.color : "var(--text-secondary)" }}>{o.name}</span>
-                        <span className="block text-[9px] font-black uppercase tracking-wide" style={{ color: open ? "#22C55E" : "var(--text-muted)" }}>
-                          {open ? "Disponible" : "Indisponible"}
+          {direction === "sell" ? (
+            <Field label={t("f.momo_receive")} error={errors?.momoOp ?? errors?.momoPhone}>
+              <div className="flex flex-col gap-2">
+                <div className="grid grid-cols-2 gap-2">
+                  {PAY_CHOICES.map(o => {
+                    const open = AVAILABLE_OPS.includes(o.id);
+                    const active = open && momoOp === o.id;
+                    return (
+                      <button
+                        type="button"
+                        key={o.id}
+                        disabled={!open}
+                        onClick={() => { if (open) setMomoOp(o.id); }}
+                        className="flex items-center gap-2 p-2.5 rounded-xl transition-all text-left disabled:cursor-not-allowed"
+                        style={{
+                          background: active ? o.color + "20" : "var(--bg-card)",
+                          border: `2px solid ${active ? o.color : "var(--border)"}`,
+                          opacity: open ? 1 : 0.55,
+                        }}
+                      >
+                        {o.image ? (
+                          <div className="relative w-7 h-7 rounded-lg overflow-hidden shrink-0">
+                            <Image src={o.image} alt={o.name} fill style={{ objectFit: "cover" }} unoptimized />
+                          </div>
+                        ) : (
+                          <div className="w-7 h-7 rounded-lg flex items-center justify-center font-black text-white text-[11px] shrink-0"
+                            style={{ background: o.color }}>{o.name.slice(0, 1)}</div>
+                        )}
+                        <span className="min-w-0">
+                          <span className="block text-[10px] font-bold leading-tight" style={{ color: active ? o.color : "var(--text-secondary)" }}>{o.name}</span>
+                          <span className="block text-[9px] font-black uppercase tracking-wide" style={{ color: open ? "#22C55E" : "var(--text-muted)" }}>
+                            {open ? "Disponible" : "Indisponible"}
+                          </span>
                         </span>
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+                      </button>
+                    );
+                  })}
+                </div>
 
-              {/* Indicatif et numéro : deux champs distincts, séparés par un petit espace */}
+                {/* Indicatif et numéro : deux champs distincts, séparés par un petit espace */}
+                <div className="flex items-stretch gap-2">
+                  <input
+                    type="text"
+                    value={momoDialCode}
+                    onChange={e => {
+                      let v = e.target.value.replace(/[^0-9+]/g, "");
+                      if (!v.startsWith("+")) v = "+" + v;
+                      setMomoDialCode(v.slice(0, 5));
+                    }}
+                    placeholder="+237"
+                    maxLength={5}
+                    aria-label="Indicatif"
+                    className="px-3 py-3 rounded-2xl text-sm font-bold text-center outline-none w-20 shrink-0"
+                    style={{
+                      background: "var(--bg-elevated)",
+                      border: "2px solid var(--gold)",
+                      color: "var(--text-primary)",
+                    }}
+                  />
+                  <input type="tel" placeholder={momoDialCode === "+237" ? "6XXXXXXXX" : t("pp.your_number")} value={momoPhone}
+                    maxLength={momoDialCode === "+237" ? 9 : 15}
+                    aria-label="Numéro Mobile Money"
+                    onChange={e => { setMomoPhone(e.target.value.replace(/\D/g, "")); setErrors(p => p ? { ...p, momoPhone: "" } : undefined); }}
+                    className="flex-1 px-4 py-3 rounded-2xl text-white text-sm outline-none"
+                    style={errors?.momoPhone ? inputErr : inputBase}
+                  />
+                </div>
+                <PhoneVerifyNotice
+                  currentPhone={currentComposedPhone}
+                  accountPhone={accountPhone}
+                  authenticated={authenticated}
+                  syncToProfile={syncProfile}
+                  onSyncToProfileChange={setSyncProfile}
+                  saving={profileSaving}
+                  savedFeedback={profileSavedToast}
+                  onSaveNow={() => {
+                    if (!currentComposedPhone) return;
+                    void persistContact({ name: accountName, email: contactEmail, phone: currentComposedPhone, syncProfile: true }).then((ok) => {
+                      if (ok) {
+                        setProfileSavedToast(true);
+                        setTimeout(() => setProfileSavedToast(false), 3000);
+                      }
+                    });
+                  }}
+                />
+              </div>
+            </Field>
+          ) : (
+            <Field label={t("f.phone_wa")} error={errors?.momoPhone}>
               <div className="flex items-stretch gap-2">
                 <input
                   type="text"
@@ -565,65 +653,31 @@ export default function PaypalPage() {
                 />
                 <input type="tel" placeholder={momoDialCode === "+237" ? "6XXXXXXXX" : t("pp.your_number")} value={momoPhone}
                   maxLength={momoDialCode === "+237" ? 9 : 15}
-                  aria-label="Numéro Mobile Money"
+                  aria-label="Numéro WhatsApp"
                   onChange={e => { setMomoPhone(e.target.value.replace(/\D/g, "")); setErrors(p => p ? { ...p, momoPhone: "" } : undefined); }}
                   className="flex-1 px-4 py-3 rounded-2xl text-white text-sm outline-none"
                   style={errors?.momoPhone ? inputErr : inputBase}
                 />
               </div>
-            </div>
-          </Field>
-
-          {/* ── Compte marchand Orange Money : QR + code marchand (achat uniquement) ── */}
-          {momoOp === "orange" && direction === "buy" && (
-            <div className="rounded-2xl p-4" style={{ background: "#FF660010", border: "1px solid #FF660044" }}>
-              <p className="text-xs font-black uppercase tracking-wider mb-3" style={{ color: "#FF6600" }}>
-                🟠 Compte marchand Orange Money
-              </p>
-              <div className="flex gap-4 items-start">
-                <a
-                  href={ORANGE_MONEY_COMMERCE.image}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="relative w-40 h-40 rounded-xl overflow-hidden shrink-0 block"
-                  style={{ background: "#FFFFFF" }}
-                  aria-label="Agrandir le QR code marchand Orange Money"
-                >
-                  <Image src={ORANGE_MONEY_COMMERCE.image} alt="QR code marchand Orange Money CHREOL EMPIRE" fill style={{ objectFit: "contain" }} unoptimized />
-                </a>
-                <div className="text-xs flex flex-col gap-1.5" style={{ color: "var(--text-secondary)" }}>
-                  <p><span style={{ color: "var(--text-muted)" }}>Code marchand : </span><strong className="tabular-nums" style={{ color: "#FF6600" }}>{ORANGE_MONEY_COMMERCE.merchantCode}</strong></p>
-                  <p><span style={{ color: "var(--text-muted)" }}>Nom : </span><strong>{ORANGE_MONEY_COMMERCE.merchantName}</strong></p>
-                  <p><span style={{ color: "var(--text-muted)" }}>Réf. QR : </span><strong className="tabular-nums">{ORANGE_MONEY_COMMERCE.qrCode}</strong></p>
-                  <p><span style={{ color: "var(--text-muted)" }}>USSD : </span><strong className="tabular-nums">{ORANGE_MONEY_COMMERCE.ussd}</strong></p>
-                </div>
-              </div>
-              <p className="text-[11px] mt-3" style={{ color: "var(--text-muted)" }}>
-                Scannez le QR avec Orange Money / Max it, ou composez <strong>{ORANGE_MONEY_COMMERCE.ussd}</strong> → «&nbsp;Payer un marchand&nbsp;» → code <strong>{ORANGE_MONEY_COMMERCE.merchantCode}</strong>.
-              </p>
-              <a href={ORANGE_MONEY_COMMERCE.poster} target="_blank" rel="noopener noreferrer" className="inline-block text-[11px] font-bold mt-2" style={{ color: "#FF6600" }}>
-                Voir l&apos;affiche complète (Orange Chreol Empire.jpeg)
-              </a>
-            </div>
-          )}
-
-          {momoOp === "mtn" && direction === "buy" && (
-            <div className="rounded-2xl p-4 text-xs" style={{ background: "#FFC10710", border: "1px solid #FFC10744" }}>
-              <p className="text-xs font-black uppercase tracking-wider mb-2" style={{ color: "#FFC107" }}>🟡 Dépôt MTN Mobile Money</p>
-              <p style={{ color: "var(--text-secondary)" }}>Numéro : <strong className="tabular-nums text-white">{MTN_MONEY.phoneDisplay}</strong></p>
-              <p className="mt-1" style={{ color: "var(--text-secondary)" }}>Nom : <strong className="text-white">{MTN_MONEY.accountName}</strong></p>
-            </div>
-          )}
-
-          {momoOp === "iwopay" && direction === "buy" && (
-            <div className="rounded-2xl p-4 text-xs" style={{ background: "#0EA5E910", border: "1px solid #0EA5E944" }}>
-              <p className="text-xs font-black uppercase tracking-wider mb-2" style={{ color: "#0EA5E9" }}>💨 Encaissement Iwopay</p>
-              <p style={{ color: "var(--text-secondary)" }}>{IWOPAY_SCOPE} Vous validez la demande reçue sur votre téléphone avec votre code secret.</p>
-            </div>
-          )}
-
-          {direction === "buy" && isAltPay(momoOp) && (
-            <PayInstruction kind={momoOp} fcfa={buyTotal} direction="in" onLine={setPayLine} />
+              <PhoneVerifyNotice
+                currentPhone={currentComposedPhone}
+                accountPhone={accountPhone}
+                authenticated={authenticated}
+                syncToProfile={syncProfile}
+                onSyncToProfileChange={setSyncProfile}
+                saving={profileSaving}
+                savedFeedback={profileSavedToast}
+                onSaveNow={() => {
+                  if (!currentComposedPhone) return;
+                  void persistContact({ name: accountName, email: contactEmail, phone: currentComposedPhone, syncProfile: true }).then((ok) => {
+                    if (ok) {
+                      setProfileSavedToast(true);
+                      setTimeout(() => setProfileSavedToast(false), 3000);
+                    }
+                  });
+                }}
+              />
+            </Field>
           )}
 
           {direction === "sell" && momoOp === "crypto" && (
@@ -631,6 +685,16 @@ export default function PaypalPage() {
               <PayInstruction kind="crypto" fcfa={fcfaResult} direction="out" target={payoutWallet} onTarget={setPayoutWallet} onLine={setPayLine} />
               {errors?.payoutWallet && <p className="text-xs font-bold" style={{ color: "#FCA5A5" }}>{errors.payoutWallet}</p>}
             </>
+          )}
+
+          {direction === "sell" && (
+            <div className="rounded-2xl p-3.5" style={{ background: "var(--bg-card)", border: "1px solid var(--border)" }}>
+              <PaymentProofField
+                fileName={proofFile?.name ?? ""}
+                error=""
+                onFile={setProofFile}
+              />
+            </div>
           )}
 
           {/* ── Identifiant PayPal — affiché après le numéro Mobile Money en mode ACHAT ── */}
@@ -642,6 +706,20 @@ export default function PaypalPage() {
             inputBase={inputBase} inputErr={inputErr} inputCls={inputCls}
             ID_FORMATS={ID_FORMATS}
           />}
+
+          {direction === "buy" && (
+            <PaymentMethodSelector
+              value={momoOp}
+              onChange={(opId) => { setMomoOp(opId); setErrors(p => p ? { ...p, momoOp: "" } : undefined); }}
+              amount={buyFcfa}
+              motif="Achat PayPal Europe"
+              required
+              error={errors?.momoOp}
+              proofFile={proofFile}
+              onProofFile={setProofFile}
+              onInstructionLine={setPayLine}
+            />
+          )}
 
           {/* ── Email de contact — masqué quand l'identifiant PayPal est déjà un email ── */}
           {usesPaypalEmailAsContact ? (
@@ -673,41 +751,28 @@ export default function PaypalPage() {
         >
           {t("btn.add_to_cart")}
         </button>
-        {direction === "sell" ? (
-          <WAPopover
-            onBeforeOpen={() => { const ok = validate(); if (!ok) { showToast(t("err.fix"), "error"); return false; } sendNotification(); return true; }}
-            getMsg={buildMsgPlain}
-            className="w-full py-3 rounded-full font-black text-white text-sm flex items-center justify-center gap-2 transition-[opacity,transform] duration-150 ease-out hover:opacity-85 active:scale-[0.96]"
-            style={{ background: "#25D366" }}
-          >
-            <Image src={IMAGES.whatsapp} alt="" width={20} height={20} unoptimized className="shrink-0" />
-            {t("btn.order_wa_direct")}
-          </WAPopover>
-        ) : (
-          <USSDOrderFlow getOrderId={() => orderIdRef.current}
-            total={buyFcfa}
-            getMsg={buildMsgPlain}
-            onBeforeOpen={() => { const ok = validate(); if (!ok) { showToast(t("err.fix"), "error"); return false; } return true; }}
-            onOperatorSelected={choice => { void sendNotification(choice); }}
-            availableOps={["orange", "mtn", "iwopay", "gimac", "paypal", "crypto"]}
-            merchantOverride={{
-              orange: {
-                merchant: ORANGE_MONEY_COMMERCE.merchantCode,
-                merchantName: ORANGE_MONEY_COMMERCE.merchantName,
-                type: "Scan & Pay / Max it",
-                ussdFn: () => ORANGE_MONEY_COMMERCE.ussd,
-                qrCode: ORANGE_MONEY_COMMERCE.qrCode,
-                qrImage: ORANGE_MONEY_COMMERCE.image,
-              },
-            }}
-            className="w-full py-3 rounded-full font-black text-white text-sm flex items-center justify-center gap-2 transition-[opacity,transform] duration-150 ease-out hover:opacity-85 active:scale-[0.96]"
-            style={{ background: "#25D366" }}
-          >
-            <Image src={IMAGES.whatsapp} alt="" width={20} height={20} unoptimized className="shrink-0" />
-            {t("btn.order_wa")}
-          </USSDOrderFlow>
-        )}
+        <WAPopover
+          onBeforeOpen={() => {
+            const ok = validate();
+            if (!ok) { showToast(t("err.fix"), "error"); return false; }
+            void sendNotification();
+            return true;
+          }}
+          onAfterSend={() => setShowModal(true)}
+          getMsg={buildMsgPlain}
+          className="w-full py-3 rounded-full font-black text-white text-sm flex items-center justify-center gap-2 transition-[opacity,transform] duration-150 ease-out hover:opacity-85 active:scale-[0.96]"
+          style={{ background: "#25D366" }}
+        >
+          <Image src={IMAGES.whatsapp} alt="" width={20} height={20} unoptimized className="shrink-0" />
+          {direction === "sell" ? t("btn.order_wa_direct") : t("btn.order_wa")}
+        </WAPopover>
       </div>
+
+      <OrderSuccessModal
+        open={showModal}
+        orderId={submittedOrderId}
+        onClose={() => setShowModal(false)}
+      />
 
       <div className="mt-6 rounded-2xl p-4 text-xs flex flex-col gap-1.5" style={{ background: "var(--bg-card)", border: "1px solid var(--border)" }}>
         {[t("pp.notes_1"), t("pp.notes_2"), t("pp.notes_3"), t("pp.notes_4")].map(s => (

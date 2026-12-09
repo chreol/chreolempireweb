@@ -2,8 +2,21 @@
 
 import { useState, useEffect } from "react";
 import Image from "next/image";
-import { MOMO_OPERATORS, IWOPAY_METHOD, IWOPAY_SCOPE, PAYPAL_PAY_METHOD, CRYPTO_PAY_METHOD, isAltPay } from "@/lib/services";
+import {
+  MOMO_OPERATORS,
+  IWOPAY_METHOD,
+  IWOPAY_SCOPE,
+  PAYPAL_PAY_METHOD,
+  CRYPTO_PAY_METHOD,
+  ORANGE_MONEY_COMMERCE,
+  MTN_MONEY,
+  collectionFee,
+  collectionFeeLabel,
+  isAltPay,
+} from "@/lib/services";
 import PayInstruction from "@/components/PayInstruction";
+import IwopayDebitForm from "@/components/IwopayDebitForm";
+import PaymentProofField from "@/components/PaymentProofField";
 import { savePaymentMethod, loadPaymentMethod } from "@/lib/clientInfo";
 import { useLanguage } from "@/contexts/LanguageContext";
 
@@ -35,11 +48,33 @@ export function resolvePaymentMethod(opId: string | null): string {
 interface Props {
   value: string | null;
   onChange: (opId: string | null) => void;
-  /** Montant catalogue en FCFA, pour afficher le tarif du moyen choisi. */
+  /** Montant catalogue en FCFA, pour afficher le tarif et les instructions du moyen choisi. */
   amount?: number;
+  /** Motif transmis à Iwopay si Iwopay est utilisé inline. */
+  motif?: string;
+  /** Rend le choix visuellement requis (retire la mention optionnel). */
+  required?: boolean;
+  /** Erreur de validation affichée sous les boutons d'opérateur. */
+  error?: string;
+  /** Gestion optionnelle de preuve de paiement inline. */
+  proofFile?: File | null;
+  onProofFile?: (file: File | null) => void;
+  proofError?: string;
+  onInstructionLine?: (line: string) => void;
 }
 
-export default function PaymentMethodSelector({ value, onChange, amount = 0 }: Props) {
+export default function PaymentMethodSelector({
+  value,
+  onChange,
+  amount = 0,
+  motif,
+  required = false,
+  error,
+  proofFile,
+  onProofFile,
+  proofError = "",
+  onInstructionLine,
+}: Props) {
   const [hydrated, setHydrated] = useState(false);
   const { t } = useLanguage();
 
@@ -60,10 +95,13 @@ export default function PaymentMethodSelector({ value, onChange, amount = 0 }: P
     if (next) savePaymentMethod(next);
   }
 
+  const fee = value ? collectionFee(amount, value) : 0;
+  const due = amount + fee;
+
   return (
     <div className="flex flex-col gap-2">
       <p className="text-xs font-bold" style={{ color: "var(--text-muted)" }}>
-        {t("pms.label")} <span style={{ opacity: 0.7 }}>{t("f.optional")}</span>
+        {t("pms.label")} {!required && <span style={{ opacity: 0.7 }}>{t("f.optional")}</span>}
       </p>
 
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -97,12 +135,62 @@ export default function PaymentMethodSelector({ value, onChange, amount = 0 }: P
         })}
       </div>
 
+      {error && <p className="text-xs font-semibold" style={{ color: "#EF4444" }}>{error}</p>}
+
+      {hydrated && value === "orange" && (
+        <div className="rounded-2xl p-4 mt-1 text-xs flex flex-col gap-2" style={{ background: "#FF660012", border: "1px solid #FF660044" }}>
+          <p className="font-black" style={{ color: "#FF6600" }}>🟠 Paiement Orange Money (Scan &amp; Pay / Max it)</p>
+          <div className="flex items-start gap-3">
+            <a
+              href={ORANGE_MONEY_COMMERCE.image}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="relative w-20 h-20 rounded-xl overflow-hidden shrink-0 block"
+              style={{ background: "#FFFFFF" }}
+            >
+              <Image src={ORANGE_MONEY_COMMERCE.image} alt="QR Orange Money" fill style={{ objectFit: "contain" }} unoptimized />
+            </a>
+            <div className="flex flex-col gap-1" style={{ color: "var(--text-secondary)" }}>
+              <p>Code marchand : <strong className="text-white tabular-nums">{ORANGE_MONEY_COMMERCE.merchantCode}</strong> ({ORANGE_MONEY_COMMERCE.merchantName})</p>
+              <p>USSD : <strong className="tabular-nums" style={{ color: "#FF6600" }}>{ORANGE_MONEY_COMMERCE.ussd}</strong></p>
+              {amount > 0 && (
+                <p className="font-black text-white tabular-nums">
+                  Total à régler : {due.toLocaleString("fr-FR")} FCFA
+                  {fee > 0 ? <span className="font-normal text-white/70"> (dont {collectionFeeLabel("orange")} : {fee.toLocaleString("fr-FR")} F)</span> : null}
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {hydrated && value === "mtn" && (
+        <div className="rounded-2xl p-4 mt-1 text-xs flex flex-col gap-1" style={{ background: "#FFC10712", border: "1px solid #FFC10744" }}>
+          <p className="font-black" style={{ color: "#FFC107" }}>🟡 Dépôt MTN Mobile Money</p>
+          <p style={{ color: "var(--text-secondary)" }}>
+            Numéro : <strong className="text-white tabular-nums">{MTN_MONEY.phoneDisplay}</strong> — Nom : <strong className="text-white">{MTN_MONEY.accountName}</strong>
+          </p>
+          {amount > 0 && (
+            <p className="font-black text-white tabular-nums mt-1">
+              Total à régler : {due.toLocaleString("fr-FR")} FCFA
+              {fee > 0 ? <span className="font-normal text-white/70"> (dont {collectionFeeLabel("mtn")} : {fee.toLocaleString("fr-FR")} F)</span> : null}
+            </p>
+          )}
+        </div>
+      )}
+
       {hydrated && value === "iwopay" && (
-        <p className="text-[11px] mt-1" style={{ color: "var(--text-secondary)" }}>{IWOPAY_SCOPE}</p>
+        amount > 0 ? (
+          <div className="rounded-2xl p-4 mt-1" style={{ background: "#0EA5E912", border: "1px solid #0EA5E944" }}>
+            <IwopayDebitForm amount={due} motif={motif} />
+          </div>
+        ) : (
+          <p className="text-[11px] mt-1" style={{ color: "var(--text-secondary)" }}>{IWOPAY_SCOPE}</p>
+        )
       )}
 
       {hydrated && value && isAltPay(value) && value !== "gimac" && (
-        <PayInstruction kind={value} fcfa={amount} direction="in" />
+        <PayInstruction kind={value} fcfa={amount} direction="in" onLine={onInstructionLine} />
       )}
 
       {/* Instructions Gimac (transfert CEMAC) */}
@@ -128,6 +216,16 @@ export default function PaymentMethodSelector({ value, onChange, amount = 0 }: P
               </div>
             ))}
           </div>
+        </div>
+      )}
+
+      {hydrated && onProofFile && value && value !== "iwopay" && (
+        <div className="mt-2 rounded-2xl p-3.5" style={{ background: "var(--bg-card)", border: "1px solid var(--border)" }}>
+          <PaymentProofField
+            fileName={proofFile?.name ?? ""}
+            error={proofError}
+            onFile={onProofFile}
+          />
         </div>
       )}
     </div>

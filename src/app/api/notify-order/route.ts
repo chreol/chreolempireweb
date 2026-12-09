@@ -1174,23 +1174,37 @@ async function saveOrderToSupabase(p: NotifyPayload): Promise<boolean> {
     : null;
   const roundedTotal = Math.round(Number(p.total) || 0);
 
-  const paymentDetails = paymentDetailsFor(p.collectionOperator || p.paymentMethod, p);
+  const payoutOrder = p.flow === "sell" || isPayoutOrder(p);
+  // En mode décaissement (SELL), on n'enregistre JAMAIS les coordonnées d'encaissement
+  // du site (Code Marchand Orange, numéro de dépôt MTN) : on conserve uniquement les
+  // coordonnées de réception du client à créditer.
+  const paymentDetails = payoutOrder
+    ? {}
+    : paymentDetailsFor(p.collectionOperator || p.paymentMethod, p);
+  const payoutDetails = payoutOrder
+    ? {
+        operator: p.payoutOperator || p.paymentMethod,
+        destination: p.payoutPhone || p.cryptoWallet || p.payoutTarget || p.clientPhone,
+        beneficiary: p.beneficiaryName || p.clientName,
+      }
+    : null;
   // Clés de transaction spécifiques au service (affichées dans le bloc « Détails »).
   const detailsExtra: Record<string, unknown> = {};
   if (p.couponType) detailsExtra.coupon_type = p.couponType;
   if (p.couponValueEur !== undefined && p.couponValueEur !== null) detailsExtra.coupon_value_eur = p.couponValueEur;
   if (p.couponCode) detailsExtra.coupon_code = p.couponCode;
-  if (p.payoutOperator) detailsExtra.payout_operator = p.payoutOperator;
-  if (p.payoutPhone) detailsExtra.payout_phone = p.payoutPhone;
+  if (p.payoutOperator || payoutOrder) detailsExtra.payout_operator = p.payoutOperator || p.paymentMethod;
+  if (p.payoutPhone || payoutOrder) detailsExtra.payout_phone = p.payoutPhone || (p.flow === "sell" ? p.cryptoWallet : "") || p.clientPhone;
   if (p.cryptoQty !== undefined && p.cryptoQty !== null) detailsExtra.crypto_qty = p.cryptoQty;
   if (p.rate !== undefined && p.rate !== null) detailsExtra.rate = p.rate;
   if (p.cardMasked) detailsExtra.card_masked = p.cardMasked;
   if (p.clientId) detailsExtra.client_id = p.clientId;
-  if (p.beneficiaryName) detailsExtra.beneficiary_name = p.beneficiaryName;
+  if (p.beneficiaryName || payoutOrder) detailsExtra.beneficiary_name = p.beneficiaryName || p.clientName;
   if (p.paypalEmail) detailsExtra.paypal_email = p.paypalEmail;
   if (p.paypalId) detailsExtra.paypalId = p.paypalId;
   if (p.paypalIdFormat) detailsExtra.paypalIdFormat = p.paypalIdFormat;
   if (p.eurAmount !== undefined && p.eurAmount !== null) detailsExtra.eurAmount = p.eurAmount;
+  if (payoutDetails) detailsExtra.payout_details = payoutDetails;
   try {
     console.log("[notify-order] Sauvegarde commande Supabase...", {
       orderId: p.orderId,
