@@ -204,6 +204,9 @@ export default function UBAPage() {
         total,
         commission: fee,
         commissionLabel: "Frais de recharge UBA",
+        card_masked: card6 ? `${card6}••••••${card4}` : undefined,
+        client_id: clientId || undefined,
+        beneficiary_name: fullName || undefined,
         sourceUrl: window.location.href,
       }),
     }).catch(() => {});

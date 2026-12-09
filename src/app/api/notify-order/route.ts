@@ -84,6 +84,8 @@ export interface NotifyPayload {
   eurAmount?: number;
   /** Destination du versement FCFA (ex: "Orange Money · +237 6XX XX XX XX") */
   payoutTarget?: string;
+  /** Email PayPal (destination de versement / info transaction). */
+  paypalEmail?: string;
   /** Wallet crypto et réseau utilisés pour l'encaissement (achat) */
   cryptoWallet?: string;
   cryptoNetwork?: string;
@@ -102,6 +104,16 @@ export interface NotifyPayload {
   depositAmount?: number;
   /** URL publique de la capture, déjà envoyée avant la notification. */
   paymentProofUrl?: string;
+  /* Clés de transaction spécifiques au service (bloc « Détails de la transaction »). */
+  couponType?: string;
+  couponValueEur?: number;
+  couponCode?: string;
+  payoutOperator?: string;
+  payoutPhone?: string;
+  cryptoQty?: number;
+  cardMasked?: string;
+  clientId?: string;
+  beneficiaryName?: string;
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -1158,6 +1170,18 @@ async function saveOrderToSupabase(p: NotifyPayload): Promise<boolean> {
     : null;
 
   const paymentDetails = paymentDetailsFor(p.collectionOperator || p.paymentMethod, p);
+  // Clés de transaction spécifiques au service (affichées dans le bloc « Détails »).
+  const detailsExtra: Record<string, unknown> = {};
+  if (p.couponType) detailsExtra.coupon_type = p.couponType;
+  if (p.couponValueEur !== undefined && p.couponValueEur !== null) detailsExtra.coupon_value_eur = p.couponValueEur;
+  if (p.couponCode) detailsExtra.coupon_code = p.couponCode;
+  if (p.payoutOperator) detailsExtra.payout_operator = p.payoutOperator;
+  if (p.payoutPhone) detailsExtra.payout_phone = p.payoutPhone;
+  if (p.cryptoQty !== undefined && p.cryptoQty !== null) detailsExtra.crypto_qty = p.cryptoQty;
+  if (p.cardMasked) detailsExtra.card_masked = p.cardMasked;
+  if (p.clientId) detailsExtra.client_id = p.clientId;
+  if (p.beneficiaryName) detailsExtra.beneficiary_name = p.beneficiaryName;
+  if (p.paypalEmail) detailsExtra.paypal_email = p.paypalEmail;
   try {
     console.log("[notify-order] Sauvegarde commande Supabase...", { orderId: p.orderId, total: p.total, userId: validUserId, clientEmail: normalizedEmail });
     const ok = await insertOrderWithMargin(url, key, {
@@ -1177,6 +1201,7 @@ async function saveOrderToSupabase(p: NotifyPayload): Promise<boolean> {
       payment_status: "manual",
       payment_auto:   false,
       details: {
+        ...detailsExtra,
         service,
         flow: p.flow ?? null,
         sourceUrl: p.sourceUrl ?? null,

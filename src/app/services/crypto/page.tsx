@@ -189,6 +189,7 @@ export default function CryptoPage() {
         sourceUrl: window.location.href,
         cryptoWallet: direction === "sell" ? (CRYPTO_WALLETS[cryptoId]?.[network] ?? "") : walletAddr.trim(),
         cryptoNetwork: network,
+        crypto_qty: cryptoQty,
       }),
     }).catch(() => {});
   }

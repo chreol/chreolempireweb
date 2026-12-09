@@ -140,6 +140,11 @@ export default function CouponsPage() {
           details: buildDetails(),
         }],
         total: fcfaResult,
+        coupon_type: type,
+        coupon_value_eur: amount,
+        coupon_code: codeOut,
+        payout_operator: op,
+        payout_phone: `${dialCode}${phone}`,
         sourceUrl: window.location.href,
       }),
     }).catch(() => {});

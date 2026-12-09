@@ -70,6 +70,44 @@ function formatDate(iso: string) {
   });
 }
 
+export type OrderDetailRow = { label: string; value: string };
+
+const ORDER_DETAIL_LABELS: Record<string, string> = {
+  coupon_type: "Type de coupon",
+  coupon_value_eur: "Valeur du coupon (EUR)",
+  coupon_code: "Code du coupon",
+  payout_operator: "Opérateur de versement",
+  payout_phone: "Téléphone de versement",
+  crypto_network: "Réseau crypto",
+  wallet_address: "Adresse wallet crypto",
+  crypto_qty: "Quantité crypto",
+  paypal_email: "Email PayPal",
+  flow: "Type de transaction",
+  collectionOperator: "Opérateur de collection",
+  serviceTotal: "Montant du service",
+  depositAmount: "Montant à déposer",
+  commission: "Commission",
+  operatorFee: "Frais opérateur",
+};
+
+const ORDER_DETAIL_EXCLUDED = new Set(["cost", "profit", "payout", "internal_note", "internalNote"]);
+
+/** Itère sur les clés du bloc `details` et traduit les clés techniques en libellés lisibles. */
+export function renderOrderDetails(details: Record<string, unknown> | null | undefined): OrderDetailRow[] {
+  if (!details) return [];
+  const rows: OrderDetailRow[] = [];
+  for (const [key, rawValue] of Object.entries(details)) {
+    if (ORDER_DETAIL_EXCLUDED.has(key)) continue;
+    const label = ORDER_DETAIL_LABELS[key] ?? key.replace(/[_-]+/g, " ").replace(/\b\w/g, (char) => char.toUpperCase());
+    if (rawValue === null || rawValue === undefined) continue;
+    const value = typeof rawValue === "object" ? JSON.stringify(rawValue) : String(rawValue);
+    const trimmed = value.trim();
+    if (trimmed === "") continue;
+    rows.push({ label, value: trimmed });
+  }
+  return rows;
+}
+
 /** Construit les lignes « propres » des détails de transaction (frais, opérateur, wallet, items…). */
 function buildTransactionRows(details: Record<string, unknown>): { label: string; value: string }[] {
   const items = Array.isArray(details.items) ? (details.items as unknown[]) : [];
@@ -161,7 +199,7 @@ export default function ClientOrderDetailsModal({ order, onClose }: { order: Cli
 
   const details = rawDetails && Object.keys(rawDetails).length > 0 ? rawDetails : asRecord(card.details);
   const badge = STATUS_BADGE[card.status];
-  const txRows = buildTransactionRows(details);
+  const txRows = renderOrderDetails(details);
   const waUrl = `https://wa.me/${CONTACT.whatsapp.replace(/\D/g, "")}?text=${encodeURIComponent(
     `Bonjour Chreol Empire, je suis le client et je souhaite le suivi de ma commande de référence ${card.id} (statut : ${badge.label}). Merci.`,
   )}`;

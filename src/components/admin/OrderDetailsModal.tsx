@@ -5,6 +5,7 @@ import Modal from "@/components/admin/Modal";
 import { patchForWorkflow, workflowOf, type OrderWorkflow } from "@/lib/orderWorkflow";
 import { paymentProcedureText } from "@/lib/services";
 import { isPayoutService } from "@/lib/orderService";
+import { renderOrderDetails } from "@/components/ClientOrderDetailsModal";
 
 export interface AdminOrderView {
   id: string;
@@ -61,6 +62,7 @@ export default function OrderDetailsModal({
       is_payout_service: typeof details.is_payout_service === "boolean" ? details.is_payout_service : undefined,
     },
   });
+  const txRows = renderOrderDetails(details);
 
   // Montant exact déposé par le client (service + frais opérateur).
   // Nouvelles commandes : details.depositAmount. Anciennes : total enregistré.
@@ -309,6 +311,19 @@ export default function OrderDetailsModal({
         </p>
         {!isPayout && (
           <p className="mt-1 text-sm text-white/80" style={{ fontVariantNumeric: "tabular-nums" }}>{feeTitle} : {Number.isFinite(fee) ? fee.toLocaleString("fr-FR") : "0"} FCFA</p>
+        )}
+        {txRows.length > 0 && (
+          <div className="mt-3 rounded-xl border border-white/10 bg-black/30 p-3">
+            <p className="text-[10px] font-black uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>Détails de la transaction</p>
+            <ul className="mt-2 flex flex-col gap-1.5">
+              {txRows.map((row, i) => (
+                <li key={`${row.label}-${i}`} className="flex items-start justify-between gap-2 text-[11px]">
+                  <span style={{ color: "var(--text-muted)" }}>{row.label}</span>
+                  <span className="text-right font-bold text-white break-words" style={{ fontVariantNumeric: "tabular-nums" }}>{row.value}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
         <p className="mt-1 text-sm text-white/80" style={{ fontVariantNumeric: "tabular-nums" }}>Coût réel : {Number.isFinite(shownCost) ? shownCost.toLocaleString("fr-FR") : "0"} FCFA</p>
         <p className="mt-1 text-sm font-bold" style={{ color: "var(--gold)", fontVariantNumeric: "tabular-nums" }}>Bénéfice : {Number.isFinite(shownProfit) ? shownProfit.toLocaleString("fr-FR") : "0"} FCFA</p>
