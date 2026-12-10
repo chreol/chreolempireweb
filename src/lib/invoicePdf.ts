@@ -5,6 +5,7 @@ import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf
 import { COMPANY } from "@/lib/companyInfo";
 import { workflowOf } from "@/lib/orderWorkflow";
 import { paymentProcedureText } from "@/lib/services";
+import { parseOrderItems, presentTransaction } from "@/lib/transactionPresenter";
 
 export interface InvoiceLine {
   name: string;
@@ -18,12 +19,14 @@ export interface InvoiceData {
   clientName: string;
   clientEmail: string;
   clientPhone: string;
+  summary?: string;
   paymentMethod?: string;
   transactionDetails?: string | Record<string, unknown>;
   paymentDetails?: Record<string, unknown>;
   orderDetails?: Record<string, unknown>;
   status?: string;
   paymentStatus?: string | null;
+  cancelReason?: string;
   lines: InvoiceLine[];
   commission: number;
   commissionLabel: string;
@@ -267,26 +270,6 @@ const DETAIL_KEY_LABELS: Record<string, string> = {
   holder_name: "Nom",
 };
 
-const SKIPPED_ORDER_KEYS = new Set([
-  "service",
-  "flow",
-  "sourceurl",
-  "items",
-  "commission",
-  "commissionlabel",
-  "servicetotal",
-  "operatorfee",
-  "operatorfeelabel",
-  "depositamount",
-  "collectionoperator",
-  "userid",
-  "payment_code",
-  "payment_label",
-  "payment_details",
-  "payment_proof_url",
-  "proof_url",
-]);
-
 function normalizeDetailKey(rawKey: string): string {
   const trimmed = toWinAnsi(rawKey).replace(/:$/, "").trim();
   if (!trimmed) return "Détail";
@@ -313,10 +296,21 @@ function asObject(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+const REDUNDANT_PRESENTED_LABELS = new Set([
+  "montant de base",
+  "frais opérateur",
+  "total à payer",
+  "montant total",
+  "montant à payer",
+]);
+
+function normToken(text: string): string {
+  return toWinAnsi(text).toLowerCase().replace(/\s+/g, " ").trim();
+}
+
 export function extractOrderDetailEntries(data: InvoiceData): Array<{ key: string; value: string }> {
   const entries: Array<{ key: string; value: string }> = [];
   const seen = new Set<string>();
-  const cleanClientPhone = toWinAnsi(data.clientPhone || "").replace(/\s+/g, "");
 
   const addEntry = (rawKey: string, rawValue: unknown) => {
     if (rawValue === null || rawValue === undefined) return;
@@ -330,94 +324,84 @@ export function extractOrderDetailEntries(data: InvoiceData): Array<{ key: strin
     entries.push({ key, value });
   };
 
-  const addParsedSegments = (rawText: string) => {
-    const segments = rawText
-      .split(/\r?\n|\|/)
-      .map((part) => part.trim())
-      .filter(Boolean);
-    for (const seg of segments) {
-      const colonIdx = seg.indexOf(":");
-      if (colonIdx > 0) {
-        const k = seg.slice(0, colonIdx).trim();
-        const v = seg.slice(colonIdx + 1).trim();
-        addEntry(k, v);
-      } else {
-        const compact = toWinAnsi(seg).replace(/\s+/g, "");
-        if (cleanClientPhone && compact.includes(cleanClientPhone.replace(/^\+?237/, ""))) continue;
-        addEntry("Détail", seg);
-      }
-    }
-  };
-
   const orderDetails = asObject(data.orderDetails);
+  const flow = workflowOf(data.status ?? (data.paymentStatus ? undefined : "done"), data.paymentStatus);
+  const paymentMethodDisplay = resolvePaymentMethodName(orderDetails, data.paymentMethod);
 
-  // 1. Détails spécifiques des articles (ex: UBA Carte / Client ID / Nom)
-  if (orderDetails && Array.isArray(orderDetails.items)) {
-    for (const rawItem of orderDetails.items) {
-      const item = asObject(rawItem);
-      if (item && typeof item.details === "string" && item.details.trim()) {
-        addParsedSegments(item.details);
-      }
-    }
-  }
+  // Source de vérité unique (Whitelist client) : garantit zéro fuite interne (coût, profit, note)
+  // et zéro doublon/superflu avec le tableau ou les totaux.
+  const syntheticDetails = orderDetails ?? {
+    items: data.lines.map((line) => ({ name: line.name, qty: line.qty, price: line.price })),
+  };
+  const presented = presentTransaction(
+    {
+      id: data.id,
+      summary: data.summary ?? data.lines[0]?.name,
+      total: data.total,
+      payment_method: data.paymentMethod,
+      client_name: data.clientName,
+      client_email: data.clientEmail,
+      client_phone: data.clientPhone,
+      details: syntheticDetails,
+    },
+    "client",
+  );
 
-  // 2. Objet paymentDetails explicite ou orderDetails.payment_details / transactionDetails objet
-  const paymentSources = [
-    asObject(data.paymentDetails),
-    orderDetails ? asObject(orderDetails.payment_details) : null,
-    asObject(data.transactionDetails),
-  ];
+  const singleLineNameNorm = data.lines.length === 1 ? normToken(data.lines[0]?.name ?? "") : "";
+  const commLabelNorm = normToken(data.commissionLabel || "");
+  const opLabelNorm = normToken(data.operatorFeeLabel || "");
+  const paymentDisplayNorm = normToken(paymentMethodDisplay);
+  const resolvedOpNorm = normToken(presented.operatorLabel);
+  const grandTotal = Math.round(Number.isFinite(data.total) ? data.total : 0);
+  const baseTotal = data.lines.reduce(
+    (sum, line) => sum + Math.round((Number(line.price) || 0) * (Math.max(1, Math.round(Number(line.qty) || 1)))),
+    0,
+  );
+  const hasSeparateFees = Math.max(0, grandTotal - baseTotal) > 0;
 
-  for (const source of paymentSources) {
-    if (!source) continue;
-    for (const [rawKey, rawVal] of Object.entries(source)) {
-      if (rawKey.toLowerCase() === "instructions" && entries.length > 0) {
-        const msg = String(rawVal ?? "").toLowerCase();
-        if (msg.includes("selon les instructions")) continue;
-      }
-      addEntry(rawKey, rawVal);
+  for (const row of presented.serviceRows) {
+    const labelNorm = normToken(row.label);
+    const valNorm = normToken(row.value);
+    if (!valNorm || valNorm === "—") continue;
+    if (REDUNDANT_PRESENTED_LABELS.has(labelNorm)) continue;
+    if (labelNorm === "commission" || (commLabelNorm && labelNorm === commLabelNorm) || (opLabelNorm && labelNorm === opLabelNorm)) {
+      continue;
     }
-  }
-
-  // 3. Champs complémentaires de order.details (Crypto, GIMAC/payoutTarget, PayPal, champs libres)
-  if (orderDetails) {
-    if (typeof orderDetails.cryptoWallet === "string" && orderDetails.cryptoWallet.trim()) {
-      addEntry("Wallet Address", orderDetails.cryptoWallet);
-      if (typeof orderDetails.cryptoNetwork === "string" && orderDetails.cryptoNetwork.trim()) {
-        addEntry("Réseau", orderDetails.cryptoNetwork);
-      }
+    if (labelNorm === "type de service" && singleLineNameNorm && valNorm === singleLineNameNorm) {
+      continue;
     }
-    if (typeof orderDetails.payoutTarget === "string" && orderDetails.payoutTarget.trim()) {
-      addEntry("Destinataire", orderDetails.payoutTarget);
+    if (labelNorm === "opérateur de paiement" && paymentDisplayNorm && valNorm === paymentDisplayNorm) {
+      continue;
     }
-    const payLabel = resolvePaymentMethodName(orderDetails, data.paymentMethod).toLowerCase();
-    if (payLabel.includes("paypal") && typeof orderDetails.paypalEmail === "string" && orderDetails.paypalEmail.trim()) {
-      addEntry("PayPal", orderDetails.paypalEmail);
+    if (labelNorm === "opérateur de réception" && presented.flow === "SELL" && (valNorm === paymentDisplayNorm || valNorm === resolvedOpNorm)) {
+      continue;
     }
-    for (const [rawKey, rawVal] of Object.entries(orderDetails)) {
-      if (SKIPPED_ORDER_KEYS.has(rawKey.toLowerCase())) continue;
-      if (rawKey === "cryptoWallet" || rawKey === "cryptoNetwork" || rawKey === "payoutTarget" || rawKey === "paypalEmail") {
+    if ((labelNorm === "montant à recevoir" || labelNorm === "montant à envoyer") && !hasSeparateFees) {
+      const numericVal = Number(row.value.replace(/[^\d]/g, ""));
+      if (Number.isFinite(numericVal) && numericVal > 0 && numericVal === grandTotal) {
         continue;
       }
-      addEntry(rawKey, rawVal);
+    }
+    addEntry(row.label, row.value);
+  }
+
+  // Instructions de dépôt uniquement pour les commandes encore en attente de paiement
+  if (flow === "PENDING" && presented.showCollectionPaymentBox && presented.paymentRows.length > 0) {
+    for (const row of presented.paymentRows) {
+      const labelNorm = normToken(row.label);
+      const valNorm = normToken(row.value);
+      if (labelNorm === "opérateur" || labelNorm === "instructions") continue;
+      if (paymentDisplayNorm && valNorm === paymentDisplayNorm) continue;
+      addEntry(row.label, row.value);
     }
   }
 
-  // 4. Fallback chaîne transactionDetails si fournie
-  if (typeof data.transactionDetails === "string" && data.transactionDetails.trim() && data.transactionDetails.trim() !== "—") {
-    if (!asObject(data.transactionDetails)) {
-      if (entries.length === 0) {
-        addParsedSegments(data.transactionDetails);
-      } else {
-        const segments = data.transactionDetails.split(/\r?\n|\|/).map((p) => p.trim()).filter(Boolean);
-        for (const seg of segments) {
-          const colonIdx = seg.indexOf(":");
-          if (colonIdx > 0) {
-            addEntry(seg.slice(0, colonIdx).trim(), seg.slice(colonIdx + 1).trim());
-          }
-        }
-      }
-    }
+  const cancelReason = toWinAnsi(
+    data.cancelReason ||
+      (orderDetails && typeof orderDetails.cancelReason === "string" ? orderDetails.cancelReason : ""),
+  );
+  if (flow === "CANCELLED" && cancelReason) {
+    addEntry("Motif d'annulation", cancelReason);
   }
 
   if (entries.length === 0) {
@@ -426,6 +410,110 @@ export function extractOrderDetailEntries(data: InvoiceData): Array<{ key: strin
   }
 
   return entries;
+}
+
+export interface OrderRecordForInvoice {
+  id: string;
+  created_at?: string | null;
+  summary?: string | null;
+  total?: number | string | null;
+  payment_method?: string | null;
+  status?: string | null;
+  payment_status?: string | null;
+  client_name?: string | null;
+  client_email?: string | null;
+  client_phone?: string | null;
+  cancel_reason?: string | null;
+  details?: unknown;
+}
+
+export function buildInvoiceDataFromOrder(order: OrderRecordForInvoice): InvoiceData {
+  const details = asObject(order.details) ?? {};
+  const paymentDetails = asObject(details.payment_details) ?? undefined;
+  const items = parseOrderItems(details.items);
+  const total = Number(order.total ?? 0);
+  const commission = Number(details.commission ?? 0);
+  const operatorFee = Number(details.operatorFee ?? 0);
+  const clientPhone = String(order.client_phone ?? "");
+  const summary = String(order.summary ?? "");
+
+  const presented = presentTransaction(
+    {
+      id: order.id,
+      summary,
+      total,
+      payment_method: order.payment_method,
+      client_name: order.client_name,
+      client_email: order.client_email,
+      client_phone: clientPhone,
+      details,
+    },
+    "client",
+  );
+
+  const safeCommission = Number.isFinite(commission) ? commission : 0;
+  const safeOperatorFee = Number.isFinite(operatorFee) ? operatorFee : 0;
+  const fallbackBase = Math.max(0, total - safeCommission - safeOperatorFee) || total;
+
+  let lines: InvoiceLine[];
+  if (items.length <= 1) {
+    const first = items[0] ?? {};
+    const qtyRaw = Number(first.qty ?? 1);
+    const qty = Number.isFinite(qtyRaw) && qtyRaw > 0 ? Math.round(qtyRaw) : 1;
+    const rawPrice = Number(first.price ?? 0);
+    const price = Number.isFinite(rawPrice) && rawPrice > 0 ? rawPrice : fallbackBase;
+    const title = presented.serviceTitle || String(first.name ?? summary) || "Commande";
+    lines = [{ name: title, qty, price }];
+  } else {
+    lines = items
+      .map((row) => {
+        const qtyRaw = Number(row.qty ?? 1);
+        const priceRaw = Number(row.price ?? 0);
+        return {
+          name: String(row.name ?? "Article"),
+          qty: Number.isFinite(qtyRaw) && qtyRaw > 0 ? Math.round(qtyRaw) : 1,
+          price: Number.isFinite(priceRaw) ? priceRaw : 0,
+        };
+      })
+      .filter((line) => line.name);
+    if (lines.length === 0) {
+      lines = [{ name: presented.serviceTitle || summary || "Commande", qty: 1, price: fallbackBase }];
+    }
+  }
+
+  const rawPaymentMethod = resolvePaymentMethodName(details, order.payment_method ?? "");
+  const effectivePaymentMethod =
+    presented.flow === "SELL" && presented.operatorLabel
+      ? presented.operatorLabel
+      : rawPaymentMethod !== "—"
+        ? rawPaymentMethod
+        : presented.operatorLabel || rawPaymentMethod;
+
+  const cancelReason = String(
+    order.cancel_reason ?? (typeof details.cancelReason === "string" ? details.cancelReason : ""),
+  ).trim();
+
+  return {
+    id: order.id,
+    createdAt: String(order.created_at ?? ""),
+    clientName: String(order.client_name ?? ""),
+    clientEmail: String(order.client_email ?? ""),
+    clientPhone,
+    summary,
+    paymentMethod: effectivePaymentMethod,
+    paymentDetails,
+    orderDetails: details,
+    transactionDetails: resolveTransactionDetails(details, clientPhone),
+    status: String(order.status ?? ""),
+    paymentStatus: typeof order.payment_status === "string" ? order.payment_status : null,
+    cancelReason: cancelReason || undefined,
+    lines,
+    commission: safeCommission,
+    commissionLabel: String(details.commissionLabel ?? "Frais"),
+    operatorFee: safeOperatorFee,
+    operatorFeeLabel: typeof details.operatorFeeLabel === "string" ? details.operatorFeeLabel : "",
+    total: Number.isFinite(total) ? total : 0,
+  };
 }
 
 function drawRightText(page: PDFPage, text: string, rightX: number, y: number, size: number, font: PDFFont, color: ReturnType<typeof rgb>) {
@@ -533,7 +621,30 @@ export async function buildInvoicePdf(data: InvoiceData): Promise<Uint8Array> {
   // Bloc Informations de Commande (juste en dessous du bloc client)
   const labelX = 48;
   const detailMaxWidth = rightEdge - 12 - labelX;
-  const paymentMethodDisplay = resolvePaymentMethodName(asObject(data.orderDetails), data.paymentMethod);
+  const orderDetailsObj = asObject(data.orderDetails);
+  const presented = presentTransaction(
+    {
+      id: data.id,
+      summary: data.summary ?? data.lines[0]?.name,
+      total: data.total,
+      payment_method: data.paymentMethod,
+      client_name: data.clientName,
+      client_email: data.clientEmail,
+      client_phone: data.clientPhone,
+      details: orderDetailsObj ?? {
+        items: data.lines.map((line) => ({ name: line.name, qty: line.qty, price: line.price })),
+      },
+    },
+    "client",
+  );
+  const rawPaymentMethodDisplay = resolvePaymentMethodName(orderDetailsObj, data.paymentMethod);
+  const paymentMethodDisplay =
+    presented.flow === "SELL" && presented.operatorLabel
+      ? presented.operatorLabel
+      : rawPaymentMethodDisplay !== "—"
+        ? rawPaymentMethodDisplay
+        : presented.operatorLabel || rawPaymentMethodDisplay;
+  const paymentHeaderLabel = presented.flow === "SELL" ? "Opérateur de versement :" : "Mode de paiement :";
   const detailEntries = extractOrderDetailEntries(data);
   const detailFontSize = detailEntries.length > 5 ? 8 : 9;
   const detailLineStep = detailEntries.length > 5 ? 10.5 : 12.5;
@@ -561,11 +672,11 @@ export async function buildInvoicePdf(data: InvoiceData): Promise<Uint8Array> {
     borderWidth: 0.8,
   });
 
-  const valueX = 160;
+  const valueX = presented.flow === "SELL" ? 176 : 160;
   let infoY = cursorY - 17;
 
-  // Mode de paiement + Statut
-  page.drawText("Mode de paiement :", { x: labelX, y: infoY, size: 9, font, color: MUTED });
+  // Mode de paiement / Opérateur de versement + Statut
+  page.drawText(paymentHeaderLabel, { x: labelX, y: infoY, size: 9, font, color: MUTED });
 
   const statusInfo = resolveStatusDisplay(data.status, data.paymentStatus);
   const badgeW = Math.max(66, bold.widthOfTextAtSize(statusInfo.label, 8.5) + 18);
@@ -707,13 +818,20 @@ export async function buildInvoicePdf(data: InvoiceData): Promise<Uint8Array> {
   y -= 4;
   page.drawRectangle({ x: totalsLeft - 10, y: y - 10, width: rightEdge - (totalsLeft - 10), height: 28, color: BLACK });
   page.drawRectangle({ x: totalsLeft - 10, y: y - 10, width: 4, height: 28, color: GOLD });
-  page.drawText("TOTAL À PAYER", { x: totalsLeft + 2, y: y - 1, size: 10.5, font: bold, color: GOLD });
+  const totalBarLabel = presented.flow === "SELL" ? "MONTANT À RECEVOIR" : "TOTAL À PAYER";
+  page.drawText(totalBarLabel, { x: totalsLeft + 2, y: y - 1, size: 10.5, font: bold, color: GOLD });
   drawRightText(page, money(grandTotal), colAmountRight, y - 1, 11, bold, WHITE);
 
-  // Cachet bleu en bas à droite & bloc remerciement à gauche
-  page.drawText("Merci de votre confiance.", { x: 36, y: 122, size: 11.5, font: bold, color: BLACK });
-  page.drawText(toWinAnsi(`Facture générée par ${COMPANY.name}.`), { x: 36, y: 104, size: 8.5, font, color: MUTED });
-  page.drawText("Document valable comme justificatif de paiement.", { x: 36, y: 90, size: 8.5, font, color: MUTED });
+  // Cachet bleu en bas à droite & bloc remerciement / annulation à gauche
+  if (statusInfo.label === "ANNULÉE") {
+    page.drawText("Commande annulée.", { x: 36, y: 122, size: 11.5, font: bold, color: RED });
+    page.drawText(toWinAnsi(`Facture générée par ${COMPANY.name}.`), { x: 36, y: 104, size: 8.5, font, color: MUTED });
+    page.drawText("Document récapitulatif d'annulation de commande.", { x: 36, y: 90, size: 8.5, font, color: MUTED });
+  } else {
+    page.drawText("Merci de votre confiance.", { x: 36, y: 122, size: 11.5, font: bold, color: BLACK });
+    page.drawText(toWinAnsi(`Facture générée par ${COMPANY.name}.`), { x: 36, y: 104, size: 8.5, font, color: MUTED });
+    page.drawText("Document valable comme justificatif de paiement.", { x: 36, y: 90, size: 8.5, font, color: MUTED });
+  }
 
   let stamped = false;
   try {

@@ -33,7 +33,7 @@ export default function FAQ({ items, title }: { items: FAQItem[]; title?: string
             <div className="min-w-0">
               <h2 className="text-sm font-black text-white truncate">{heading}</h2>
               <p className="text-[11px] tabular-nums" style={{ color: "var(--text-muted)" }}>
-                {items.length} questions · Cliquer pour {folderOpen ? "fermer" : "lire"}
+                {items.length} {t("faq.questions_unit")} · {folderOpen ? t("guide.click_close") : t("guide.click_read")}
               </p>
             </div>
           </div>

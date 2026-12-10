@@ -1,6 +1,6 @@
 export const runtime = "nodejs";
 
-import { buildInvoicePdf, type InvoiceData } from "@/lib/invoicePdf";
+import { buildInvoiceDataFromOrder, buildInvoicePdf } from "@/lib/invoicePdf";
 
 interface OrderSummary {
   it: { n: string; t: number; q: number; d?: string }[];
@@ -432,30 +432,29 @@ export async function GET(request: Request): Promise<Response> {
     subject,
     htmlContent: html,
   };
-  if (!isCancel) {
-    const goods = (summary?.it ?? []).reduce((sum, i) => sum + (Number(i.t) || 0), 0);
-    const itemDetailsText = (summary?.it ?? []).map((i) => i.d).filter(Boolean).join("\n");
-    const invoiceData: InvoiceData = {
-      id: orderId || ref,
-      createdAt: new Date().toISOString(),
-      clientName: name || "",
-      clientEmail: email,
-      clientPhone: summary?.ph ?? "",
-      paymentMethod: summary?.pm ?? "",
-      orderDetails: {
-        items: (summary?.it ?? []).map((i) => ({ name: i.n, qty: Math.max(1, i.q || 1), price: (Number(i.t) || 0) / (i.q || 1), details: i.d ?? "" })),
-      },
-      transactionDetails: itemDetailsText || (summary?.ph ? `Tél : ${summary.ph}` : "—"),
-      status: "done",
-      paymentStatus: "paid",
-      lines: (summary?.it ?? []).map((i) => ({ name: i.n, qty: Math.max(1, i.q || 1), price: (Number(i.t) || 0) / (i.q || 1) })),
-      commission: Math.max(0, (Number(summary?.tot) || 0) - goods),
-      commissionLabel: "Frais",
-      total: Number(summary?.tot) || 0,
-    };
-    const pdf = await buildInvoicePdf(invoiceData);
-    body.attachment = [{ content: Buffer.from(pdf).toString("base64"), name: `facture-${ref}.pdf` }];
-  }
+  const invoiceData = buildInvoiceDataFromOrder({
+    id: orderId || ref,
+    created_at: new Date().toISOString(),
+    client_name: name || "",
+    client_email: email,
+    client_phone: summary?.ph ?? "",
+    payment_method: summary?.pm ?? "",
+    status: isCancel ? "cancelled" : "done",
+    payment_status: isCancel ? "manual" : "paid",
+    summary: (summary?.it ?? []).map((i) => i.n).filter(Boolean).join(", "),
+    total: Number(summary?.tot) || 0,
+    details: {
+      sourceUrl: sourceUrl || undefined,
+      items: (summary?.it ?? []).map((i) => ({
+        name: i.n,
+        qty: Math.max(1, i.q || 1),
+        price: (Number(i.t) || 0) / (i.q || 1),
+        details: i.d ?? "",
+      })),
+    },
+  });
+  const pdf = await buildInvoicePdf(invoiceData);
+  body.attachment = [{ content: Buffer.from(pdf).toString("base64"), name: `facture-${ref}.pdf` }];
 
   const res = await fetch("https://api.brevo.com/v3/smtp/email", {
     method: "POST",

@@ -1,6 +1,7 @@
 "use client";
 
 import { CheckCircle2, ShieldAlert } from "lucide-react";
+import { useLanguage } from "@/contexts/LanguageContext";
 
 export type UbaActiveField = "card6" | "card4" | "clientId" | "fullName" | "amount" | null;
 
@@ -26,6 +27,8 @@ export default function UbaCardPreview({
   amount,
   activeField = null,
 }: UbaCardPreviewProps) {
+  const { lang } = useLanguage();
+  const isEn = lang === "en";
   const clean6 = card6.replace(/\D/g, "").slice(0, 6);
   const clean4 = card4.replace(/\D/g, "").slice(0, 4);
   const cleanId = clientId.replace(/\D/g, "").slice(0, 10);
@@ -51,10 +54,10 @@ export default function UbaCardPreview({
     >
       <div className="flex items-center justify-between gap-2 mb-3">
         <span className="text-[11px] font-black uppercase tracking-wider" style={{ color: "var(--gold)" }}>
-          Aperçu carte UBA
+          {isEn ? "UBA Card Preview" : "Aperçu carte UBA"}
         </span>
         <span className="text-[11px] font-semibold" style={{ color: "var(--text-muted)" }}>
-          Mise à jour en direct
+          {isEn ? "Live update" : "Mise à jour en direct"}
         </span>
       </div>
 
@@ -173,7 +176,7 @@ export default function UbaCardPreview({
       {/* Footer info */}
       <div className="mt-3 flex items-center justify-between gap-2 text-xs">
         <span style={{ color: "var(--text-secondary)" }}>
-          6 chiffres centraux toujours masqués
+          {isEn ? "Middle 6 digits stay masked" : "6 chiffres centraux toujours masqués"}
         </span>
         {numAmt > 0 && (
           <span
@@ -214,13 +217,18 @@ export default function UbaCardPreview({
           </span>
           <div className="min-w-0 flex-1">
             <p className="text-xs font-black tracking-wide text-amber-300">
-              Vérifiez avec votre carte UBA
+              {isEn ? "Verify with your UBA card" : "Vérifiez avec votre carte UBA"}
             </p>
             <p className="mt-0.5 text-[11px] leading-relaxed text-amber-100/85 text-pretty">
-              Comparez cet aperçu avec votre carte physique pour éviter toute erreur :
+              {isEn
+                ? "Compare this preview with your physical card to avoid mistakes:"
+                : "Comparez cet aperçu avec votre carte physique pour éviter toute erreur :"}
             </p>
             <div className="mt-2 flex flex-wrap gap-1.5">
-              {["6 + 4 chiffres", "Client ID", "Nom du titulaire"].map((item) => (
+              {(isEn
+                ? ["6 + 4 digits", "Client ID", "Cardholder name"]
+                : ["6 + 4 chiffres", "Client ID", "Nom du titulaire"]
+              ).map((item) => (
                 <span
                   key={item}
                   className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold text-amber-200"

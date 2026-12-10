@@ -302,23 +302,39 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 </div>
               </div>
 
-              {/* ── Mentions légales & informations société ── */}
-              <div className="mt-8 pt-8" style={{ borderTop: "1px solid var(--border)" }}>
-                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-12 pb-8">
-                  <div className="flex flex-col lg:flex-row lg:items-start gap-5">
-                    <div className="flex items-start gap-3">
-                      <div className="relative w-10 h-10 rounded-xl overflow-hidden shrink-0" style={{ background: "#C9A84C22" }}>
-                        <Image src={IMAGES.logo} alt="Chreol Empire" fill sizes="40px" style={{ objectFit: "contain" }} />
-                      </div>
-                      <div>
-                        <p className="font-black text-xs" style={{ color: "var(--gold)" }}>CHREOL EMPIRE SARL</p>
-                        <p className="text-[11px] font-bold mb-0.5" style={{ color: "var(--text-secondary)" }}>RCCM : CM-NSI-02-2026-B12-0898 — NIU : M092618984598Y</p>
-                        <p className="text-[11px] mb-1" style={{ color: "var(--text-secondary)" }}>📍 Siège social : <a href={SOCIAL_LINKS.mapsSiege} target="_blank" rel="noopener noreferrer" className="hover:text-white transition-colors" style={{ color: "var(--text-secondary)" }}>Ékié / Dernier Poteau, Yaoundé – Cameroun</a></p>
-                        <p className="text-[11px] font-bold mt-1" style={{ color: "var(--text-secondary)" }}>📍 Annexe — <a href={SOCIAL_LINKS.mapsAnnexe} target="_blank" rel="noopener noreferrer" className="hover:text-white transition-colors" style={{ color: "var(--text-secondary)" }}>Vallée 3, Boutiques Deido, Douala – Cameroun</a></p>
-                        <p className="text-[11px] font-bold mt-2" style={{ color: "var(--text-secondary)" }}>📞 Téléphone : +237 683 682 958</p>
-                      </div>
-                    </div>
-                  </div>
+              {/* ── Mentions légales & informations société (1 ligne centrée sur desktop) ── */}
+              <div className="mt-6 pt-5 text-center" style={{ borderTop: "1px solid var(--border)" }}>
+                <div
+                  className="flex flex-wrap lg:flex-nowrap items-center justify-center gap-x-2 gap-y-1 text-[10px] xl:text-[11px] lg:whitespace-nowrap"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  <span className="inline-flex items-center gap-1.5 shrink-0">
+                    <span className="relative inline-block w-4 h-4 rounded overflow-hidden shrink-0" style={{ background: "#C9A84C22" }}>
+                      <Image src={IMAGES.logo} alt="Chreol Empire" fill sizes="16px" style={{ objectFit: "contain" }} />
+                    </span>
+                    <span className="font-black" style={{ color: "var(--gold)" }}>CHREOL EMPIRE SARL</span>
+                  </span>
+                  <span style={{ color: "var(--text-muted)" }}>·</span>
+                  <span className="font-semibold">RCCM : CM-NSI-02-2026-B12-0898</span>
+                  <span style={{ color: "var(--text-muted)" }}>·</span>
+                  <span className="font-semibold">NIU : M092618984598Y</span>
+                  <span style={{ color: "var(--text-muted)" }}>·</span>
+                  <span>
+                    📍{" "}
+                    <a href={SOCIAL_LINKS.mapsSiege} target="_blank" rel="noopener noreferrer" className="hover:text-white transition-colors underline decoration-white/20">
+                      Siège : Ékié / Dernier Poteau, Yaoundé
+                    </a>
+                  </span>
+                  <span style={{ color: "var(--text-muted)" }}>·</span>
+                  <span>
+                    <a href={SOCIAL_LINKS.mapsAnnexe} target="_blank" rel="noopener noreferrer" className="hover:text-white transition-colors underline decoration-white/20">
+                      Annexe : Vallée 3, Deido, Douala
+                    </a>
+                  </span>
+                  <span style={{ color: "var(--text-muted)" }}>·</span>
+                  <a href="tel:+237683682958" className="font-bold hover:text-white transition-colors tabular-nums shrink-0">
+                    📞 +237 683 682 958
+                  </a>
                 </div>
               </div>
             </div>

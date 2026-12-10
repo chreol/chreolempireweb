@@ -1,32 +1,8 @@
 import { NextRequest } from "next/server";
 import { getAdminSecret, verifyAdminToken } from "@/lib/adminAuth";
-import { buildInvoicePdf, resolvePaymentMethodName, resolveTransactionDetails, type InvoiceLine } from "@/lib/invoicePdf";
+import { buildInvoiceDataFromOrder, buildInvoicePdf, type OrderRecordForInvoice } from "@/lib/invoicePdf";
 
 export const runtime = "nodejs";
-
-function asRecord(value: unknown): Record<string, unknown> {
-  if (!value) return {};
-  if (typeof value === "string") {
-    try { return asRecord(JSON.parse(value)); } catch { return {}; }
-  }
-  return typeof value === "object" ? value as Record<string, unknown> : {};
-}
-
-function linesFrom(details: Record<string, unknown>, summary: string, total: number): InvoiceLine[] {
-  const raw = details.items;
-  if (!Array.isArray(raw)) return [{ name: summary || "Commande", qty: 1, price: total }];
-  const lines = raw.map((item) => {
-    const row = asRecord(item);
-    const qty = Number(row.qty ?? 1);
-    const price = Number(row.price ?? 0);
-    return {
-      name: String(row.name ?? "Article"),
-      qty: Number.isFinite(qty) && qty > 0 ? qty : 1,
-      price: Number.isFinite(price) ? price : 0,
-    };
-  }).filter(line => line.name);
-  return lines.length > 0 ? lines : [{ name: summary || "Commande", qty: 1, price: total }];
-}
 
 export async function POST(req: NextRequest): Promise<Response> {
   try {
@@ -58,31 +34,7 @@ export async function POST(req: NextRequest): Promise<Response> {
     const email = String(order.client_email ?? "").trim();
     if (!email.includes("@")) return Response.json({ error: "Cette commande n'a pas d'email client." }, { status: 400 });
 
-    const details = asRecord(order.details);
-    const paymentDetails = asRecord(details.payment_details);
-    const total = Number(order.total ?? 0);
-    const commission = Number(details.commission ?? 0);
-    const operatorFee = Number(details.operatorFee ?? 0);
-    const clientPhone = String(order.client_phone ?? "");
-    const pdf = await buildInvoicePdf({
-      id,
-      createdAt: String(order.created_at ?? ""),
-      clientName: String(order.client_name ?? ""),
-      clientEmail: email,
-      clientPhone,
-      paymentMethod: resolvePaymentMethodName(details, String(order.payment_method ?? "")),
-      paymentDetails,
-      orderDetails: details,
-      transactionDetails: resolveTransactionDetails(details, clientPhone),
-      status: String(order.status ?? ""),
-      paymentStatus: typeof order.payment_status === "string" ? order.payment_status : null,
-      lines: linesFrom(details, String(order.summary ?? ""), total),
-      commission: Number.isFinite(commission) ? commission : 0,
-      commissionLabel: String(details.commissionLabel ?? "Frais"),
-      operatorFee: Number.isFinite(operatorFee) ? operatorFee : 0,
-      operatorFeeLabel: typeof details.operatorFeeLabel === "string" ? details.operatorFeeLabel : "",
-      total,
-    });
+    const pdf = await buildInvoicePdf(buildInvoiceDataFromOrder({ ...(order as unknown as OrderRecordForInvoice), id }));
 
     const brevoKey = process.env.BREVO_API_KEY;
     if (!brevoKey) return Response.json({ error: "Brevo non configuré" }, { status: 503 });

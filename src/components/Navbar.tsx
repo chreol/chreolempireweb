@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useSyncExternalStore } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
@@ -14,6 +14,8 @@ import ServicesMenu from "./ServicesMenu";
 import WAPopover from "./WAPopover";
 import GlobalSearch from "./GlobalSearch";
 import BrandLogo from "./BrandLogo";
+
+const emptySubscribe = () => () => {};
 
 const NAV_KEYS = [
   { href: "/",         key: "nav.home" },
@@ -30,15 +32,12 @@ export default function Navbar() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [servicesOpen, setServicesOpen] = useState(false);
   const [authMenuOpen, setAuthMenuOpen] = useState(false);
-  const [authReady, setAuthReady] = useState(false);
+  const authReady = useSyncExternalStore(emptySubscribe, () => true, () => false);
   const isServicesActive = pathname.startsWith("/services");
   const { data: session, status } = useSession();
   const sessionUser = session?.user as { name?: string | null; email?: string | null; id?: string } | null | undefined;
   const sessionName = sessionUser?.name || sessionUser?.email || "Mon Compte";
   const sessionInitial = sessionName.trim().charAt(0).toUpperCase() || "C";
-  useEffect(() => {
-    setAuthReady(true);
-  }, []);
 
   useEffect(() => {
     function handleKey(e: KeyboardEvent) {
@@ -127,7 +126,7 @@ export default function Navbar() {
                     className="flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-bold transition-colors"
                     style={{ color: "var(--text-secondary)" }}
                   >
-                    <span>👤</span> Mon Espace Client
+                    <span>👤</span> {t("nav.account")}
                   </Link>
                   <button
                     type="button"
@@ -135,7 +134,7 @@ export default function Navbar() {
                     className="flex items-center gap-2 w-full px-3 py-2 rounded-xl text-sm font-bold transition-colors"
                     style={{ color: "#EF4444" }}
                   >
-                    <span>🚪</span> Déconnexion
+                    <span>🚪</span> {t("nav.signout")}
                   </button>
                 </div>
               )}
@@ -148,7 +147,7 @@ export default function Navbar() {
                 style={{ background: "var(--gold)", color: "var(--bg-primary)" }}
               >
                 <span>👤</span>
-                <span className="hidden lg:inline">Se connecter</span>
+                <span className="hidden lg:inline">{t("nav.signin")}</span>
               </Link>
             )
           )}
@@ -175,7 +174,7 @@ export default function Navbar() {
             onClick={toggleTheme}
             className="w-9 h-9 flex items-center justify-center rounded-full text-base transition-[opacity,transform] duration-150 ease-out hover:opacity-80 active:scale-[0.92]"
             style={{ background: "var(--bg-elevated)", border: "1px solid var(--border)" }}
-            title={theme === "dark" ? "Mode clair" : "Mode sombre"}
+            title={theme === "dark" ? t("nav.theme_light") : t("nav.theme_dark")}
           >
             {theme === "dark" ? "☀️" : "🌙"}
           </button>
@@ -183,7 +182,7 @@ export default function Navbar() {
           {/* Search */}
           <button
             onClick={() => setSearchOpen(true)}
-            title="Rechercher (Ctrl+K)"
+            title={t("nav.search")}
             className="flex items-center gap-2 w-9 h-9 sm:w-auto sm:px-3 sm:py-2 justify-center rounded-full text-sm font-semibold transition-[opacity,transform] duration-150 ease-out hover:opacity-80 active:scale-[0.96]"
             style={{ background: "var(--bg-elevated)", border: "1px solid var(--border)", color: "var(--text-muted)" }}
           >
@@ -262,7 +261,7 @@ export default function Navbar() {
               className="ml-auto shrink-0 inline-flex min-h-11 items-center px-3 rounded-full text-xs font-black"
               style={{ background: "var(--gold)", color: "var(--bg-primary)" }}
             >
-              Se connecter
+              {t("nav.signin")}
             </Link>
           )}
         </div>

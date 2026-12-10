@@ -384,15 +384,23 @@ function AdminDashboard() {
     setOffers(prev => prev.filter(o => o.id !== id));
   }
 
-  async function updateStatus(id: string, status: "done" | "cancelled") {
+  async function updateWorkflow(id: string, workflow: OrderWorkflow) {
     setActionId(id);
-    await fetch("/api/admin/orders", {
+    const res = await fetch("/api/admin/orders", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, status }),
+      body: JSON.stringify({ id, workflow }),
     });
+    if (res.ok) {
+      const patch = patchForWorkflow(workflow);
+      setOrders(prev => prev.map(o => o.id === id ? { ...o, status: patch.status, payment_status: patch.payment_status ?? o.payment_status } : o));
+    }
     setActionId(null);
     fetchOrders();
+  }
+
+  async function updateStatus(id: string, status: "done" | "cancelled") {
+    await updateWorkflow(id, status === "done" ? "DELIVERED" : "CANCELLED");
   }
 
   async function deleteSelected() {
@@ -808,35 +816,44 @@ function AdminDashboard() {
                         )}
 
                         {/* Actions */}
-                        {(order.status === "pending" || order.status === "processing") && (
-                          <div className="flex gap-2 pt-1">
-                            <button onClick={() => updateStatus(order.id, "done")}
-                              disabled={actionId === order.id}
-                              className="flex-1 py-2.5 rounded-xl text-xs sm:text-sm font-black text-white transition-opacity hover:opacity-85 disabled:opacity-50 whitespace-nowrap"
-                              style={{ background: "#059669" }}>
-                              {actionId === order.id ? "..." : "✅ Traité"}
-                            </button>
-                            <button onClick={() => updateStatus(order.id, "cancelled")}
-                              disabled={actionId === order.id}
-                              className="flex-1 py-2.5 rounded-xl text-xs sm:text-sm font-black text-white transition-opacity hover:opacity-85 disabled:opacity-50 whitespace-nowrap"
-                              style={{ background: "#DC2626" }}>
-                              {actionId === order.id ? "..." : "❌ Annuler"}
-                            </button>
-                            {order.client_phone && (
-                              <a href={`https://wa.me/${order.client_phone.replace(/\D/g, "")}`}
-                                target="_blank" rel="noopener noreferrer"
-                                className="shrink-0 px-4 py-2.5 rounded-xl text-sm font-black text-white flex items-center justify-center"
-                                style={{ background: "#25D366" }}>
-                                💬
-                              </a>
-                            )}
-                          </div>
-                        )}
-                        {order.status !== "pending" && order.status !== "processing" && (
-                          <p className="text-xs text-center py-1" style={{ color: "var(--text-muted)" }}>
-                            Commande {order.status === "done" ? "traitée ✅" : "annulée ❌"}
-                          </p>
-                        )}
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <select
+                            aria-label={`Statut de ${order.id.slice(-8).toUpperCase()}`}
+                            value={flow}
+                            disabled={actionId === order.id}
+                            onChange={e => updateWorkflow(order.id, e.target.value as OrderWorkflow)}
+                            className="min-h-10 rounded-xl px-3 text-xs font-bold text-white outline-none disabled:opacity-50"
+                            style={{ background: "#111111", border: "1px solid var(--border)" }}
+                          >
+                            {(Object.keys(BULK_LABEL) as OrderWorkflow[]).map(key => (
+                              <option key={key} value={key}>{BULK_LABEL[key]}</option>
+                            ))}
+                          </select>
+                          {flow !== "DELIVERED" && flow !== "CANCELLED" && (
+                            <>
+                              <button onClick={() => updateStatus(order.id, "done")}
+                                disabled={actionId === order.id}
+                                className="flex-1 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-black text-white transition-opacity hover:opacity-85 disabled:opacity-50 whitespace-nowrap"
+                                style={{ background: "#059669" }}>
+                                {actionId === order.id ? "..." : "✅ Traité"}
+                              </button>
+                              <button onClick={() => updateStatus(order.id, "cancelled")}
+                                disabled={actionId === order.id}
+                                className="flex-1 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-black text-white transition-opacity hover:opacity-85 disabled:opacity-50 whitespace-nowrap"
+                                style={{ background: "#DC2626" }}>
+                                {actionId === order.id ? "..." : "❌ Annuler"}
+                              </button>
+                            </>
+                          )}
+                          {order.client_phone && (
+                            <a href={`https://wa.me/${order.client_phone.replace(/\D/g, "")}`}
+                              target="_blank" rel="noopener noreferrer"
+                              className="shrink-0 px-4 py-2.5 rounded-xl text-sm font-black text-white flex items-center justify-center"
+                              style={{ background: "#25D366" }}>
+                              💬
+                            </a>
+                          )}
+                        </div>
                         <div className="flex gap-2 pt-1">
                           <button
                             onClick={() => deleteOrder(order.id)}

@@ -1,26 +1,22 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useHistory } from "@/contexts/HistoryContext";
 import { loadClientInfo } from "@/lib/clientInfo";
-import { canDownloadInvoice } from "@/lib/companyInfo";
-import { presentTransaction } from "@/lib/transactionPresenter";
-import ClientOrderDetailsModal, { type ClientOrderView } from "@/components/ClientOrderDetailsModal";
+import ClientOrderDetailsModal, {
+  CLIENT_STATUS_BADGE,
+  toClientOrder,
+  type ClientOrderView,
+} from "@/components/ClientOrderDetailsModal";
 
 type OrderCard = ClientOrderView & {
   waText?: string;
   currency?: string;
   isLocalOnly?: boolean;
-};
-
-const STATUS_STYLES = {
-  pending: { label: "En attente", bg: "#1A1500", border: "#C9A84C44", color: "#C9A84C" },
-  completed: { label: "Livrée", bg: "#0D1A0F", border: "#25D36644", color: "#25D366" },
-  cancelled: { label: "Annulée", bg: "#1A0A0A", border: "#EF444444", color: "#EF4444" },
 };
 
 function formatDate(iso: string) {
@@ -46,56 +42,55 @@ export function useClientOrders() {
     if (!sessionUserId && !sessionEmail) return;
     if (!sessionUserId && !email) return;
     let cancelled = false;
-    const params = new URLSearchParams();
-    if (email) params.set("email", email);
-    if (sessionUserId) params.set("userId", sessionUserId);
-    fetch(`/api/orders?${params.toString()}`, { cache: "no-store" })
-      .then((response) => (response.ok ? response.json() : []))
-      .then((rows: unknown[]) => {
-        if (cancelled) return;
-        const list = (Array.isArray(rows) ? rows : []) as Array<Record<string, unknown>>;
-        setOrders(list.map((row) => {
-          const details = (row.details ?? {}) as { service?: string; sourceUrl?: string; cancelReason?: string } | null;
-          const raw = String(row.status ?? "pending").toLowerCase();
-          const mapped = ["completed", "done", "delivered", "livree", "livrée"].includes(raw)
-            ? "completed"
-            : raw === "cancelled" || raw === "canceled"
-              ? "cancelled"
-              : "pending";
-          const fullId = String(row.id ?? "");
-          const presented = presentTransaction(
-            {
-              id: fullId,
-              summary: typeof row.summary === "string" ? row.summary : undefined,
-              total: typeof row.total === "number" || typeof row.total === "string" ? row.total : undefined,
-              payment_method: typeof row.payment_method === "string" ? row.payment_method : undefined,
-              client_name: typeof row.client_name === "string" ? row.client_name : undefined,
-              client_email: typeof row.client_email === "string" ? row.client_email : undefined,
-              client_phone: typeof row.client_phone === "string" ? row.client_phone : undefined,
-              details: row.details,
-            },
-            "client",
-          );
-          return {
-            id: fullId.slice(-8).toUpperCase(),
-            orderId: fullId,
-            date: String(row.created_at ?? ""),
-            service: presented.serviceTitle || String(row.summary ?? details?.service ?? "Commande"),
-            details: String(row.summary ?? details?.service ?? ""),
-            amount: Number(row.total ?? 0),
-            status: mapped as OrderCard["status"],
-            invoice: canDownloadInvoice(String(row.status ?? ""), String(row.payment_status ?? "")),
-            cancelReason: String(details?.cancelReason ?? ""),
-            clientName: String(row.client_name ?? "") || undefined,
-            clientEmail: String(row.client_email ?? "") || undefined,
-            clientPhone: String(row.client_phone ?? "") || undefined,
-          };
-        }));
-      })
-      .catch(() => { if (!cancelled) setOrders([]); })
-      .finally(() => { if (!cancelled) setFetchedKey(requestKey); });
-    return () => { cancelled = true; };
+
+    const loadOrders = () => {
+      const params = new URLSearchParams();
+      if (email) params.set("email", email);
+      if (sessionUserId) params.set("userId", sessionUserId);
+      params.set("_t", String(Date.now()));
+      fetch(`/api/orders?${params.toString()}`, { cache: "no-store" })
+        .then((response) => (response.ok ? response.json() : null))
+        .then((rows: unknown) => {
+          if (cancelled || !Array.isArray(rows)) return;
+          const list = rows as Array<Record<string, unknown>>;
+          setOrders(list.map((row) => toClientOrder(row)));
+        })
+        .catch(() => {
+          // Conserver l'état courant en cas d'erreur réseau transitoire
+        })
+        .finally(() => {
+          if (!cancelled) setFetchedKey(requestKey);
+        });
+    };
+
+    loadOrders();
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible") loadOrders();
+    };
+    window.addEventListener("focus", handleVisibilityOrFocus);
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === "visible") loadOrders();
+    }, 10000);
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+      window.clearInterval(interval);
+    };
   }, [email, requestKey, sessionEmail, sessionUserId, status]);
+
+  const updateLocalOrder = useCallback((updated: ClientOrderView) => {
+    setOrders((prev) =>
+      prev.map((item) =>
+        item.orderId && updated.orderId && item.orderId.toLowerCase() === updated.orderId.toLowerCase()
+          ? { ...item, ...updated }
+          : item,
+      ),
+    );
+  }, []);
 
   const authenticated = status === "authenticated";
   const loading = status === "loading" || (authenticated && Boolean(sessionUserId || sessionEmail) && fetchedKey !== requestKey);
@@ -118,13 +113,16 @@ export function useClientOrders() {
     ? (orders.length > 0 ? orders : localMapped)
     : localMapped;
 
-  return { orders: visibleOrders, loading, authenticated };
+  return { orders: visibleOrders, loading, authenticated, updateLocalOrder };
 }
 
 export default function OrderHistoryList({ embedded = false }: { embedded?: boolean }) {
   const { t } = useLanguage();
-  const { orders, loading, authenticated } = useClientOrders();
-  const [selectedOrder, setSelectedOrder] = useState<ClientOrderView | null>(null);
+  const { orders, loading, authenticated, updateLocalOrder } = useClientOrders();
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+  const selectedOrder = selectedOrderId
+    ? orders.find((o) => (o.orderId || o.id) === selectedOrderId) ?? null
+    : null;
 
   if (loading) {
     return <p className="text-sm text-white/60">Chargement des commandes…</p>;
@@ -163,11 +161,11 @@ export default function OrderHistoryList({ embedded = false }: { embedded?: bool
     )}
     <div className="flex flex-col gap-3">
       {orders.map((entry) => {
-        const style = STATUS_STYLES[entry.status];
+        const style = CLIENT_STATUS_BADGE[entry.status];
         return (
           <article
             key={entry.orderId || entry.id}
-            onClick={() => setSelectedOrder(entry)}
+            onClick={() => setSelectedOrderId(entry.orderId || entry.id)}
             className="cursor-pointer rounded-2xl border border-white/10 bg-[#111111] p-4 sm:p-5 transition-colors hover:border-white/20"
           >
             {entry.status === "cancelled" && (
@@ -211,7 +209,11 @@ export default function OrderHistoryList({ embedded = false }: { embedded?: bool
     </div>
 
     {selectedOrder && (
-      <ClientOrderDetailsModal order={selectedOrder} onClose={() => setSelectedOrder(null)} />
+      <ClientOrderDetailsModal
+        order={selectedOrder}
+        onClose={() => setSelectedOrderId(null)}
+        onOrderUpdated={updateLocalOrder}
+      />
     )}
     </>
   );

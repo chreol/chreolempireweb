@@ -5,11 +5,12 @@ import { useSession } from "next-auth/react";
 import { motion } from "framer-motion";
 import { X, RefreshCw, MessageCircle } from "lucide-react";
 import { canDownloadInvoice } from "@/lib/companyInfo";
+import { workflowOf } from "@/lib/orderWorkflow";
 import { CONTACT, paymentProcedureText } from "@/lib/services";
 import TransactionReceipt from "@/components/TransactionReceipt";
 import { presentTransaction } from "@/lib/transactionPresenter";
 
-export type ClientOrderStatusValue = "pending" | "completed" | "cancelled";
+export type ClientOrderStatusValue = "pending" | "processing" | "paid" | "completed" | "cancelled";
 
 export type ClientOrderView = {
   id: string;
@@ -24,13 +25,18 @@ export type ClientOrderView = {
   clientName?: string;
   clientEmail?: string;
   clientPhone?: string;
+  rawRow?: Record<string, unknown>;
 };
 
-const STATUS_BADGE: Record<ClientOrderStatusValue, { label: string; emoji: string; bg: string; border: string; color: string }> = {
+export const CLIENT_STATUS_BADGE: Record<ClientOrderStatusValue, { label: string; emoji: string; bg: string; border: string; color: string }> = {
   pending: { label: "En attente", emoji: "🟠", bg: "#1A1500", border: "#C9A84C44", color: "#C9A84C" },
+  processing: { label: "En cours de traitement", emoji: "🔵", bg: "#0F172A", border: "#3B82F644", color: "#60A5FA" },
+  paid: { label: "Payée", emoji: "💳", bg: "#062019", border: "#10B98144", color: "#34D399" },
   completed: { label: "Livrée", emoji: "🟢", bg: "#0D1A0F", border: "#25D36644", color: "#25D366" },
   cancelled: { label: "Annulée", emoji: "🔴", bg: "#1A0A0A", border: "#EF444444", color: "#EF4444" },
 };
+
+const STATUS_BADGE = CLIENT_STATUS_BADGE;
 
 function asRecord(value: unknown): Record<string, unknown> {
   if (!value) return {};
@@ -40,28 +46,50 @@ function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === "object" ? (value as Record<string, unknown>) : {};
 }
 
-function toClientOrder(row: Record<string, unknown>): ClientOrderView {
-  const details = (row.details ?? {}) as { service?: string; sourceUrl?: string; cancelReason?: string } | null;
-  const raw = String(row.status ?? "pending");
-  const mapped: ClientOrderStatusValue = ["completed", "done", "delivered", "livree", "livrée"].includes(raw)
-    ? "completed"
-    : raw === "cancelled" || raw === "canceled"
-      ? "cancelled"
-      : "pending";
+export function mapOrderStatusToClient(status?: unknown, paymentStatus?: unknown): ClientOrderStatusValue {
+  const s = String(status ?? "").trim().toLowerCase();
+  const p = String(paymentStatus ?? "").trim().toLowerCase();
+  if (s === "completed" || s === "completed_paid") return "completed";
+  const flow = workflowOf(s, p);
+  if (flow === "DELIVERED") return "completed";
+  if (flow === "CANCELLED") return "cancelled";
+  if (flow === "PAID") return "paid";
+  if (flow === "PROCESSING") return "processing";
+  return "pending";
+}
+
+export function toClientOrder(row: Record<string, unknown>): ClientOrderView {
+  const details = asRecord(row.details);
+  const mapped = mapOrderStatusToClient(row.status, row.payment_status);
   const fullId = String(row.id ?? "");
+  const presented = presentTransaction(
+    {
+      id: fullId,
+      summary: typeof row.summary === "string" ? row.summary : undefined,
+      total: typeof row.total === "number" || typeof row.total === "string" ? row.total : undefined,
+      payment_method: typeof row.payment_method === "string" ? row.payment_method : undefined,
+      client_name: typeof row.client_name === "string" ? row.client_name : undefined,
+      client_email: typeof row.client_email === "string" ? row.client_email : undefined,
+      client_phone: typeof row.client_phone === "string" ? row.client_phone : undefined,
+      details,
+    },
+    "client",
+  );
+  const rawCancel = typeof row.cancel_reason === "string" ? row.cancel_reason : details.cancelReason;
   return {
     id: fullId.slice(-8).toUpperCase(),
     orderId: fullId,
     date: String(row.created_at ?? ""),
-    service: String(details?.service ?? row.summary ?? "Commande"),
-    details: String(details?.sourceUrl ?? details?.service ?? row.summary ?? ""),
+    service: presented.serviceTitle || String(row.summary ?? details.service ?? "Commande"),
+    details: String(row.summary ?? details.sourceUrl ?? details.service ?? ""),
     amount: Number(row.total ?? 0),
     status: mapped,
     invoice: canDownloadInvoice(String(row.status ?? ""), String(row.payment_status ?? "")),
-    cancelReason: String(details?.cancelReason ?? ""),
+    cancelReason: String(rawCancel ?? ""),
     clientName: String(row.client_name ?? "") || undefined,
     clientEmail: String(row.client_email ?? "") || undefined,
     clientPhone: String(row.client_phone ?? "") || undefined,
+    rawRow: row,
   };
 }
 
@@ -549,13 +577,30 @@ function buildTransactionRows(details: Record<string, unknown>): { label: string
   return lines;
 }
 
-export default function ClientOrderDetailsModal({ order, onClose }: { order: ClientOrderView; onClose: () => void }) {
+export default function ClientOrderDetailsModal({
+  order,
+  onClose,
+  onOrderUpdated,
+}: {
+  order: ClientOrderView;
+  onClose: () => void;
+  onOrderUpdated?: (updated: ClientOrderView) => void;
+}) {
   const { data: session } = useSession();
-  const [card, setCard] = useState<ClientOrderView>(order);
-  const [rawOrder, setRawOrder] = useState<Record<string, unknown> | null>(null);
-  const [rawDetails, setRawDetails] = useState<Record<string, unknown> | null>(null);
+  const [fetchedRaw, setFetchedRaw] = useState<Record<string, unknown> | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
+
+  const activeRaw =
+    fetchedRaw && String(fetchedRaw.id ?? "").toLowerCase() === order.orderId.toLowerCase()
+      ? fetchedRaw
+      : order.rawRow ?? null;
+  const card = activeRaw ? toClientOrder(activeRaw) : order;
+  const rawOrder = activeRaw;
+  const rawDetails =
+    activeRaw && typeof activeRaw.details === "object" && activeRaw.details !== null
+      ? (activeRaw.details as Record<string, unknown>)
+      : null;
 
   const fetchFresh = useCallback(async () => {
     if (!order.orderId) return;
@@ -569,25 +614,23 @@ export default function ClientOrderDetailsModal({ order, onClose }: { order: Cli
       const params = new URLSearchParams();
       if (sessionEmail) params.set("email", sessionEmail);
       if (sessionUserId) params.set("userId", sessionUserId);
+      params.set("_t", String(Date.now()));
       const qs = params.toString();
-      const res = await fetch(`/api/orders${qs ? `?${qs}` : ""}`, { cache: "no-store" });
+      const res = await fetch(`/api/orders?${qs}`, { cache: "no-store" });
       if (!res.ok) throw new Error("refresh_failed");
       const rows: unknown[] = await res.json();
       const found = (Array.isArray(rows) ? rows : []).find(
         (row) => String(((row ?? {}) as Record<string, unknown>).id ?? "").toLowerCase() === order.orderId.toLowerCase(),
       ) as Record<string, unknown> | undefined;
       if (!found) return;
-      setRawOrder(found);
-      const next = toClientOrder(found);
-      setCard(next);
-      const d = (found.details ?? null) as Record<string, unknown> | null;
-      setRawDetails(d && typeof d === "object" ? d : null);
+      setFetchedRaw(found);
+      onOrderUpdated?.(toClientOrder(found));
     } catch {
       setError("Impossible de rafraîchir le statut. Veuillez réessayer.");
     } finally {
       setRefreshing(false);
     }
-  }, [order.orderId, session]);
+  }, [onOrderUpdated, order.orderId, session]);
 
   useEffect(() => {
     const sessionUser = session?.user as { id?: string; email?: string | null } | null | undefined;
@@ -595,31 +638,39 @@ export default function ClientOrderDetailsModal({ order, onClose }: { order: Cli
     const sessionEmail = sessionUser?.email?.toLowerCase().trim() ?? "";
     if (!order.orderId || (!sessionUserId && !sessionEmail)) return;
     let cancelled = false;
-    const params = new URLSearchParams();
-    if (sessionEmail) params.set("email", sessionEmail);
-    if (sessionUserId) params.set("userId", sessionUserId);
-    const qs = params.toString();
-    fetch(`/api/orders${qs ? `?${qs}` : ""}`, { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : Promise.reject(new Error("refresh_failed"))))
-      .then((rows: unknown[]) => {
-        if (cancelled) return;
-        const found = (Array.isArray(rows) ? rows : []).find(
-          (row) => String(((row ?? {}) as Record<string, unknown>).id ?? "").toLowerCase() === order.orderId.toLowerCase(),
-        ) as Record<string, unknown> | undefined;
-        if (!found) return;
-        setRawOrder(found);
-        setCard(toClientOrder(found));
-        const d = (found.details ?? null) as Record<string, unknown> | null;
-        setRawDetails(d && typeof d === "object" ? d : null);
-        setError("");
-      })
-      .catch(() => {
-        if (!cancelled) setError("Impossible de rafraîchir le statut. Veuillez réessayer.");
-      });
+    const runSilent = () => {
+      const params = new URLSearchParams();
+      if (sessionEmail) params.set("email", sessionEmail);
+      if (sessionUserId) params.set("userId", sessionUserId);
+      params.set("_t", String(Date.now()));
+      fetch(`/api/orders?${params.toString()}`, { cache: "no-store" })
+        .then((res) => (res.ok ? res.json() : Promise.reject(new Error("refresh_failed"))))
+        .then((rows: unknown[]) => {
+          if (cancelled) return;
+          const found = (Array.isArray(rows) ? rows : []).find(
+            (row) => String(((row ?? {}) as Record<string, unknown>).id ?? "").toLowerCase() === order.orderId.toLowerCase(),
+          ) as Record<string, unknown> | undefined;
+          if (!found) return;
+          setFetchedRaw(found);
+          onOrderUpdated?.(toClientOrder(found));
+          setError("");
+        })
+        .catch(() => {
+          /* ignorer les erreurs silencieuses du rafraîchissement en arrière-plan */
+        });
+    };
+    runSilent();
+    const onFocus = () => runSilent();
+    window.addEventListener("focus", onFocus);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") runSilent();
+    }, 10000);
     return () => {
       cancelled = true;
+      window.removeEventListener("focus", onFocus);
+      window.clearInterval(timer);
     };
-  }, [order.orderId, session]);
+  }, [onOrderUpdated, order.orderId, session]);
 
   const details = rawDetails && Object.keys(rawDetails).length > 0 ? rawDetails : asRecord(card.details);
   const badge = STATUS_BADGE[card.status];
@@ -749,7 +800,17 @@ export default function ClientOrderDetailsModal({ order, onClose }: { order: Cli
             <RefreshCw size={16} className={refreshing ? "animate-spin" : ""} />
             {refreshing ? "Actualisation…" : "Actualiser le statut"}
           </button>
-          {card.status === "pending" && (
+          {card.invoice && card.orderId && (
+            <a
+              href={`/api/invoices/${encodeURIComponent(card.orderId)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-full border border-[var(--gold)]/50 px-5 text-sm font-black text-[var(--gold)] transition-colors hover:bg-[var(--gold)]/10"
+            >
+              Télécharger la facture PDF
+            </a>
+          )}
+          {card.status !== "completed" && card.status !== "cancelled" && (
             <a
               href={waUrl}
               target="_blank"

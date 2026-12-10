@@ -3,6 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Eye, EyeOff, Timer } from "lucide-react";
+import { useLanguage } from "@/contexts/LanguageContext";
 
 interface MobileAutoHidePreviewProps {
   label: string;
@@ -15,6 +16,8 @@ export default function MobileAutoHidePreview({
   durationMs = 60_000,
   children,
 }: MobileAutoHidePreviewProps) {
+  const { lang } = useLanguage();
+  const isEn = lang === "en";
   const totalSeconds = Math.max(1, Math.round(durationMs / 1000));
   const [isMobile, setIsMobile] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(true);
@@ -79,7 +82,7 @@ export default function MobileAutoHidePreview({
               <div className="flex items-center justify-between gap-2 text-[11px]">
                 <span className="inline-flex items-center gap-1.5 font-bold text-amber-300">
                   <Timer size={13} className="shrink-0 animate-pulse" />
-                  <span>Réduction auto dans</span>
+                  <span>{isEn ? "Auto-hide in" : "Réduction auto dans"}</span>
                   <span className="font-mono font-black tabular-nums text-white bg-amber-500/20 px-1.5 py-0.5 rounded-md">
                     {secondsLeft}s
                   </span>
@@ -95,7 +98,7 @@ export default function MobileAutoHidePreview({
                   }}
                 >
                   <EyeOff size={12} />
-                  <span>Masquer</span>
+                  <span>{isEn ? "Hide" : "Masquer"}</span>
                 </button>
               </div>
               <div className="mt-1.5 h-1 w-full rounded-full overflow-hidden bg-white/10">
@@ -157,7 +160,7 @@ export default function MobileAutoHidePreview({
                     {label}
                   </span>
                   <span className="block text-[11px] text-amber-100/75">
-                    Cliquer pour réafficher l&apos;image &amp; vérifier vos infos
+                    {isEn ? "Tap to show preview & check your details" : "Cliquer pour réafficher l'image & vérifier vos infos"}
                   </span>
                 </span>
               </span>
@@ -165,7 +168,7 @@ export default function MobileAutoHidePreview({
                 className="shrink-0 rounded-full px-3 py-1 text-[11px] font-black text-black animate-pulse"
                 style={{ background: "linear-gradient(135deg, #FDE68A 0%, #F59E0B 100%)" }}
               >
-                Voir →
+                {isEn ? "View →" : "Voir →"}
               </span>
             </button>
           </motion.div>

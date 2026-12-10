@@ -19,6 +19,7 @@ export function canDownloadInvoice(status: string | null | undefined, paymentSta
   const s = (status ?? "").trim().toLowerCase();
   const p = (paymentStatus ?? "").trim().toLowerCase();
   const delivered = s === "done" || s === "delivered" || s === "livree" || s === "livrée";
+  const cancelled = s === "cancelled" || s === "canceled" || s === "annulee" || s === "annulée";
   const paid = p === "paid" || p === "payee" || p === "payée" || p === "auto" || s === "paid";
-  return delivered || paid;
+  return delivered || paid || cancelled;
 }

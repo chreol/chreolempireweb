@@ -175,7 +175,9 @@ export default function CompteDashboard({ name, email, phone = "", createdAt }: 
   const [tab, setTab] = useState<Tab>("overview");
   const { orders } = useClientOrders();
   const spent = orders.filter((order) => order.status !== "cancelled").reduce((sum, order) => sum + order.amount, 0);
-  const pending = orders.filter((order) => order.status === "pending").length;
+  const pending = orders.filter(
+    (order) => order.status === "pending" || order.status === "processing" || order.status === "paid",
+  ).length;
   const delivered = orders.filter((order) => order.status === "completed").length;
   const whatsapp = `https://wa.me/${CONTACT.whatsapp.replace(/\D/g, "")}`;
 

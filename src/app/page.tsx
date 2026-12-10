@@ -4,21 +4,12 @@ import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { motion, AnimatePresence } from "framer-motion";
-import { IMAGES, SOCIAL_LINKS, SERVICE_STOCK } from "@/lib/services";
+import { ChevronDown } from "lucide-react";
+import { IMAGES, SOCIAL_LINKS } from "@/lib/services";
 import WAPopover from "@/components/WAPopover";
 import ServiceFanHero from "@/components/ServiceFanHero";
 import WelcomeToast from "@/components/WelcomeToast";
 import { useLanguage } from "@/contexts/LanguageContext";
-
-const SERVICE_DATA = [
-  { image: IMAGES.psn,        tk: "svc.giftcards", color: "#C9A84C", href: "/services/cartes-cadeaux", stockId: "cartes-cadeaux", emoji: "🎮", price: "à partir de 8 500 FCFA" },
-  { image: IMAGES.cryptoMomo, tk: "svc.crypto",    color: "#26A17B", href: "/services/crypto",          stockId: "crypto",         emoji: "₿",  price: "taux temps réel" },
-  { image: IMAGES.coupons,    tk: "svc.coupons",   color: "#25D366", href: "/services/coupons",         stockId: "coupons",        emoji: "🎫", price: "450 FCFA/€" },
-  { image: IMAGES.transfer,   tk: "svc.transfert", color: "#FF6B00", href: "/services/transfert",      stockId: "transfert",      emoji: "💸", price: "Envoyer / recevoir" },
-  { image: IMAGES.ubaCard,    tk: "svc.uba",       color: "#8B0000", href: "/services/uba",             stockId: "uba",            emoji: "💳", price: "Recharge sur demande" },
-  { image: IMAGES.paypal2,    tk: "svc.paypal",    color: "#003087", href: "/services/paypal",          stockId: "paypal",         emoji: "💸", price: "520 FCFA/€" },
-  { image: IMAGES.factures,   tk: "svc.factures",  color: "#FF6B00", href: "/services/factures",        stockId: "factures",       emoji: "🔄", price: "+200 FCFA par facture" },
-];
 
 const STEPS_DATA = [
   { n: "1", tk: "step.1" },
@@ -111,7 +102,9 @@ const SOURCE_ICONS: Record<string, { bg: string; label: string; icon: string; im
 const TOTAL_AVIS = AVIS.length;
 
 export default function HomePage() {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
+  const [howOpen, setHowOpen] = useState(false);
+  const [paymentsOpen, setPaymentsOpen] = useState(false);
 
   /* ── Rotating reviews ── */
   const [visibleIdx, setVisibleIdx] = useState<number[]>([0, 1, 2]);
@@ -135,11 +128,6 @@ export default function HomePage() {
     return () => clearInterval(id);
   }, [rotateOne]);
 
-  const SERVICES = SERVICE_DATA.map(s => ({
-    ...s,
-    title: t(`${s.tk}.title`),
-    sub:   t(`${s.tk}.sub`),
-  }));
   const STEPS = STEPS_DATA.map(s => ({
     ...s,
     title: t(`${s.tk}.title`),
@@ -152,115 +140,116 @@ export default function HomePage() {
       <WelcomeToast />
       <ServiceFanHero />
 
-      {/* ── SERVICES GRID ── */}
-      <section className="px-4 sm:px-6 lg:px-12 pb-24 max-w-7xl mx-auto">
-        <div className="flex items-end justify-between mb-10">
-          <div>
-            <p className="text-xs font-black uppercase tracking-widest mb-2" style={{ color: "var(--gold)" }}>Catalogue</p>
-            <h2 className="text-3xl sm:text-4xl font-black text-white">{t("section.services")}</h2>
-          </div>
-          <Link href="/services" className="text-sm font-bold hidden sm:block transition-opacity hover:opacity-70"
-            style={{ color: "var(--gold)" }}>Tout voir →</Link>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 lg:gap-5">
-          {SERVICES.map((s, i) => (
-            <div key={i} className="group rounded-3xl overflow-hidden flex flex-col transition-[transform,box-shadow] duration-200 ease-out hover:-translate-y-1 hover:shadow-2xl"
-              style={{ boxShadow: `0 0 0 1px ${s.color}33` }}>
-              {/* Clickable image area */}
-              <Link href={s.href} className="relative block flex-1" style={{ minHeight: 180 }}>
-                <Image src={s.image} alt={s.title} fill style={{ objectFit: "cover" }}
-                  className="outline outline-1 -outline-offset-1 outline-white/10 transition-transform duration-500 group-hover:scale-105" unoptimized />
-                <div className="absolute inset-0" style={{ background: `linear-gradient(to top, rgba(0,0,0,0.88) 0%, rgba(0,0,0,0.3) 50%, transparent 100%)` }} />
-                <div className="relative p-5 flex flex-col justify-end" style={{ minHeight: 180 }}>
-                  <span className="text-3xl mb-2">{s.emoji}</span>
-                  <p className="font-black text-white text-lg leading-tight">{s.title}</p>
-                  <p className="text-xs mt-1" style={{ color: "rgba(255,255,255,0.65)" }}>{s.sub}</p>
-                  <span className="inline-block mt-2 text-xs font-black px-2 py-0.5 rounded-full w-fit" style={{ background: "var(--gold)", color: "#0A0A0A" }}>{s.price}</span>
-                </div>
-              </Link>
-              {/* Action buttons */}
-              <div className="flex gap-2 p-3 shrink-0" style={{ background: "var(--bg-card)", borderTop: `1px solid ${s.color}22` }}>
-                <Link href={s.href}
-                  className="flex-1 py-2.5 rounded-xl text-xs font-black text-center transition-opacity hover:opacity-80"
-                  style={{ background: "var(--bg-elevated)", color: "var(--text-secondary)" }}>
-                  Voir →
-                </Link>
-                {SERVICE_STOCK[s.stockId]?.inStock !== false ? (
-                  <WAPopover
-                    prefill={`Bonjour, je voudrais commander : ${s.title}. Pouvez-vous m'aider ?`}
-                    className="w-11 h-11 rounded-xl flex items-center justify-center transition-opacity hover:opacity-80 shrink-0"
-                    style={{ background: "#25D366" }}
-                  >
-                    <Image src={IMAGES.whatsapp} alt="Commander via WhatsApp" width={22} height={22} unoptimized />
-                  </WAPopover>
-                ) : (
-                  <WAPopover
-                    prefill={`Bonjour, je souhaite être averti dès que le service "${s.title}" sera à nouveau disponible.`}
-                    className="w-11 h-11 rounded-xl flex items-center justify-center text-base transition-opacity hover:opacity-80 shrink-0"
-                    style={{ background: "var(--bg-elevated)", border: "1px solid #FFC10755" }}
-                  >
-                    🔔
-                  </WAPopover>
-                )}
+      {/* ── TRUST BADGES (E-commerce Reassurance Strip) ── */}
+      <section className="px-4 sm:px-6 lg:px-12 py-5 sm:py-6 max-w-7xl mx-auto">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {[
+            { icon: "🔒", title: t("home.trust1.t"), sub: t("home.trust1.s") },
+            { icon: "✅", title: t("home.trust2.t"), sub: t("home.trust2.s") },
+            { icon: "🏅", title: t("home.trust3.t"), sub: t("home.trust3.s") },
+          ].map(b => (
+            <div key={b.title} className="flex items-center gap-3.5 p-4 rounded-2xl"
+              style={{ background: "var(--bg-card)", boxShadow: "0 0 0 1px rgba(255,255,255,0.08)" }}>
+              <span className="text-2xl shrink-0">{b.icon}</span>
+              <div>
+                <p className="font-black text-white text-sm">{b.title}</p>
+                <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>{b.sub}</p>
               </div>
             </div>
           ))}
         </div>
-
-        <Link href="/services" className="mt-6 flex items-center justify-center sm:hidden text-sm font-bold"
-          style={{ color: "var(--gold)" }}>Voir tous les services →</Link>
       </section>
 
-      {/* ── HOW IT WORKS ── */}
-      <section className="px-4 sm:px-6 lg:px-12 pb-24 max-w-7xl mx-auto">
-        <div className="relative rounded-3xl p-8 sm:p-12 overflow-hidden" style={{ boxShadow: "var(--shadow-border)" }}>
-          <Image
-            src="/assets/comment_Ca_Marche.webp"
-            alt=""
-            fill
-            style={{ objectFit: "cover", objectPosition: "center" }}
-            unoptimized
-            className="pointer-events-none"
-          />
-          <div className="absolute inset-0" style={{ background: "rgba(10,10,10,0.82)" }} />
-          <div className="relative">
-            <div className="text-center mb-10">
-              <p className="text-xs font-black uppercase tracking-widest mb-2" style={{ color: "var(--gold)" }}>Processus</p>
-              <h2 className="text-3xl sm:text-4xl font-black text-white">{t("section.how")}</h2>
-              <Link href="/comment-ca-marche" className="inline-block mt-3 text-sm font-bold transition-opacity hover:opacity-70" style={{ color: "var(--gold)" }}>
-                Guide complet →
+      {/* ── HOW IT WORKS (Compact Bar + Expandable Details) ── */}
+      <section className="px-4 sm:px-6 lg:px-12 pb-8 sm:pb-10 max-w-7xl mx-auto">
+        <div
+          className="rounded-2xl overflow-hidden"
+          style={{ background: "var(--bg-card)", boxShadow: "0 0 0 1px rgba(255,255,255,0.08)" }}
+        >
+          <div className="px-4 sm:px-6 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-[10px] font-black uppercase tracking-widest" style={{ color: "var(--gold)" }}>
+                  {t("home.process")}
+                </p>
+                <h2 className="text-base sm:text-lg font-black text-white">{t("section.how")}</h2>
+              </div>
+              <Link
+                href="/comment-ca-marche"
+                className="lg:hidden text-xs font-bold transition-opacity hover:opacity-75"
+                style={{ color: "var(--gold)" }}
+              >
+                {t("home.full_guide")}
               </Link>
             </div>
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-6 lg:gap-8">
-              {STEPS.map((s, i) => (
-                <div key={s.n} className="flex flex-col items-center text-center gap-4">
-                  <div className="w-14 h-14 rounded-2xl flex items-center justify-center font-black text-2xl shrink-0"
-                    style={{ background: "var(--gold)", color: "#0A0A0A" }}>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 flex-1 lg:max-w-2xl">
+              {STEPS.map((s) => (
+                <div
+                  key={s.n}
+                  className="flex items-center gap-2.5 rounded-xl px-3 py-2"
+                  style={{ background: "var(--bg-elevated)", boxShadow: "0 0 0 1px rgba(255,255,255,0.06)" }}
+                >
+                  <span
+                    className="w-6 h-6 rounded-lg flex items-center justify-center font-black text-xs shrink-0"
+                    style={{ background: "var(--gold)", color: "#0A0A0A" }}
+                  >
                     {s.n}
-                  </div>
-                  <div>
-                    <p className="font-black text-white text-base mb-1">{s.title}</p>
-                    <p className="text-sm leading-relaxed" style={{ color: "var(--text-secondary)" }}>{s.desc}</p>
-                  </div>
-                  {i < STEPS.length - 1 && (
-                    <div className="hidden lg:block absolute" />
-                  )}
+                  </span>
+                  <span className="font-bold text-white text-xs truncate">{s.title}</span>
                 </div>
               ))}
             </div>
+
+            <div className="flex items-center justify-between lg:justify-end gap-3 shrink-0">
+              <Link
+                href="/comment-ca-marche"
+                className="hidden lg:inline-block text-xs font-bold transition-opacity hover:opacity-75"
+                style={{ color: "var(--gold)" }}
+              >
+                {t("home.full_guide")}
+              </Link>
+              <button
+                type="button"
+                onClick={() => setHowOpen((v) => !v)}
+                aria-expanded={howOpen}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold transition-colors hover:text-white active:scale-[0.96]"
+                style={{ background: "var(--bg-elevated)", color: "var(--text-secondary)", boxShadow: "0 0 0 1px rgba(255,255,255,0.08)" }}
+              >
+                <span>{howOpen ? t("guide.click_close") : t("guide.click_read")}</span>
+                <ChevronDown
+                  size={14}
+                  className="transition-transform duration-200"
+                  style={{ color: "var(--gold)", transform: howOpen ? "rotate(180deg)" : "rotate(0deg)" }}
+                />
+              </button>
+            </div>
           </div>
+
+          {howOpen && (
+            <div
+              className="px-4 sm:px-6 py-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"
+              style={{ background: "var(--bg-elevated)", borderTop: "1px solid var(--border)" }}
+            >
+              {STEPS.map((s) => (
+                <div key={s.n} className="rounded-xl p-3" style={{ background: "var(--bg-card)", boxShadow: "0 0 0 1px rgba(255,255,255,0.06)" }}>
+                  <p className="font-black text-white text-xs mb-1">{s.n}. {s.title}</p>
+                  <p className="text-xs leading-relaxed" style={{ color: "var(--text-secondary)" }}>{s.desc}</p>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </section>
 
       {/* ── AVIS CLIENTS ── */}
-      <section className="px-4 sm:px-6 lg:px-12 pb-24 max-w-7xl mx-auto">
-        <div className="text-center mb-8">
-          <p className="text-xs font-black uppercase tracking-widest mb-2" style={{ color: "var(--gold)" }}>Témoignages vérifiés</p>
-          <h2 className="text-3xl sm:text-4xl font-black text-white mb-4">{t("section.reviews")}</h2>
+      <section className="px-4 sm:px-6 lg:px-12 pb-10 sm:pb-12 max-w-7xl mx-auto">
+        <div className="text-center mb-6">
+          <p className="text-xs font-black uppercase tracking-widest mb-1.5" style={{ color: "var(--gold)" }}>{t("home.verified_reviews")}</p>
+          <h2 className="text-2xl sm:text-3xl font-black text-white mb-3">{t("section.reviews")}</h2>
 
           {/* Social proof bar */}
-          <div className="flex flex-wrap items-center justify-center gap-3 mb-6">
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
             {/* Google badge */}
             <a href={SOCIAL_LINKS.googleBusiness} target="_blank" rel="noopener noreferrer"
               className="inline-flex items-center gap-2 px-4 py-2 rounded-full transition-opacity hover:opacity-80"
@@ -272,24 +261,24 @@ export default function HomePage() {
                 ))}
               </div>
               <span className="font-black text-xs text-white">4.9</span>
-              <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>/ 5 · 127 avis Google</span>
+              <span className="text-[11px]" style={{ color: "var(--text-muted)" }}>{t("home.google_reviews")}</span>
             </a>
             {/* Live indicator */}
             <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full"
               style={{ background: "var(--bg-card)", border: "1px solid var(--border)" }}>
               <span className="w-2 h-2 rounded-full shrink-0 animate-pulse" style={{ background: "#25D366" }} />
-              <span className="text-xs font-bold text-white">+500 clients satisfaits</span>
+              <span className="text-xs font-bold text-white">{t("home.happy_clients")}</span>
             </div>
             {/* Years badge */}
             <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full"
               style={{ background: "var(--bg-card)", border: "1px solid var(--border)" }}>
               <span className="text-sm">🏅</span>
-              <span className="text-xs font-bold text-white">13 ans d&apos;activité</span>
+              <span className="text-xs font-bold text-white">{t("home.years_active")}</span>
             </div>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           <AnimatePresence mode="popLayout">
             {visibleIdx.map((avisI, slot) => {
               const a = AVIS[avisI];
@@ -357,7 +346,7 @@ export default function HomePage() {
         </div>
 
         {/* Voir tous les avis — 3 plateformes */}
-        <div className="mt-8 grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3">
           {/* Google */}
           <a href={SOCIAL_LINKS.googleReview} target="_blank" rel="noopener noreferrer"
             className="group flex items-center gap-4 p-4 rounded-2xl transition-all hover:-translate-y-0.5 hover:shadow-lg"
@@ -372,7 +361,7 @@ export default function HomePage() {
                   <svg key={s} width="10" height="10" viewBox="0 0 24 24" fill="#FFC107"><path d="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/></svg>
                 ))}
                 <span className="text-[11px] font-black text-white ml-1">4.9</span>
-                <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>· 127 avis</span>
+                <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>· 127 {t("home.reviews_unit")}</span>
               </div>
             </div>
             <span className="text-xs font-bold shrink-0 transition-colors group-hover:text-white" style={{ color: "var(--text-muted)" }}>→</span>
@@ -393,7 +382,7 @@ export default function HomePage() {
                   <svg key={s} width="10" height="10" viewBox="0 0 24 24" fill="#FFC107"><path d="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/></svg>
                 ))}
                 <span className="text-[11px] font-black text-white ml-1">5.0</span>
-                <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>· 48 avis</span>
+                <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>· 48 {t("home.reviews_unit")}</span>
               </div>
             </div>
             <span className="text-xs font-bold shrink-0 transition-colors group-hover:text-white" style={{ color: "var(--text-muted)" }}>→</span>
@@ -414,7 +403,7 @@ export default function HomePage() {
                   <svg key={s} width="10" height="10" viewBox="0 0 24 24" fill="#00B67A"><path d="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/></svg>
                 ))}
                 <span className="text-[11px] font-black text-white ml-1">4.8</span>
-                <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>· 35 avis</span>
+                <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>· 35 {t("home.reviews_unit")}</span>
               </div>
             </div>
             <span className="text-xs font-bold shrink-0 transition-colors group-hover:text-white" style={{ color: "var(--text-muted)" }}>→</span>
@@ -422,106 +411,138 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* ── PAYMENT METHODS ── */}
-      <section className="px-4 sm:px-6 lg:px-12 pb-24 max-w-7xl mx-auto">
-        <div className="flex items-center justify-center gap-4 mb-6">
-          <h2 className="text-2xl font-black text-white text-center">{t("section.payment")}</h2>
-          <Link href="/paiement" className="text-xs font-bold transition-opacity hover:opacity-70" style={{ color: "var(--gold)" }}>Voir tous →</Link>
-        </div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
-          {([
-            { image: IMAGES.mtn,         label: "MTN MoMo",           sub: "Mobile Money",             emoji: "📱" },
-            { image: IMAGES.orange,      label: "Orange Money",       sub: "Mobile Money",             emoji: "🟠" },
-            { image: IMAGES.expressUnion, label: "Express Union",   sub: "Mobile Money",        emoji: "💙" },
-            { image: IMAGES.yoomee,       label: "Yoomee Money",       sub: "Mobile Money",             emoji: "💜" },
-            { image: IMAGES.paypal,       label: "PayPal Europe",      sub: "Achat / Vente",           emoji: "🅿️" },
-            { image: IMAGES.crypto,       label: "Cryptomonnaies",     sub: "USDT · BTC · TRX",        emoji: "₿" },
-            { image: null,                 label: "Virements bancaires", sub: "Afriland First · UBA",  emoji: "🏦" },
-            { image: null,                 label: "Espèces",            sub: "Paiement en boutique",     emoji: "💵" },
-            { image: IMAGES.whatsapp,     label: "WhatsApp",           sub: "Paiement direct",          emoji: "💬" },
-            { image: null,                 label: "Paiement rapide",    sub: "Iwopay · OM et MoMo Cameroun", emoji: "💨" },
-            { image: IMAGES.gimac,         label: "Gimac",              sub: "Transfert CEMAC",          emoji: "🌍" },
-          ] as Array<{ image: string | null; label: string; sub: string; emoji: string }>).map(p => (
-            <div key={p.label} className="flex items-center gap-4 px-5 py-4 rounded-2xl"
-              style={{ background: "var(--bg-card)", boxShadow: "var(--shadow-border)" }}>
-              <div className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0">
-                {p.image ? (
-                  <Image src={p.image} alt={p.label} fill style={{ objectFit: "cover" }}
-                    className="outline outline-1 -outline-offset-1 outline-white/10" unoptimized />
-                ) : (
-                  <span className="absolute inset-0 flex items-center justify-center text-2xl">{p.emoji}</span>
-                )}
-              </div>
-              <div className="min-w-0">
-                <p className="font-black text-white text-sm truncate">{p.label}</p>
-                <p className="text-xs" style={{ color: "var(--text-muted)" }}>{p.sub}</p>
+      {/* ── PAYMENT METHODS (Clickable Drawer with Mini Logos Preview) ── */}
+      <section className="px-4 sm:px-6 lg:px-12 pb-8 sm:pb-10 max-w-7xl mx-auto">
+        <div
+          className="rounded-2xl overflow-hidden"
+          style={{ background: "var(--bg-card)", boxShadow: "0 0 0 1px rgba(255,255,255,0.08)" }}
+        >
+          <button
+            type="button"
+            onClick={() => setPaymentsOpen((v) => !v)}
+            aria-expanded={paymentsOpen}
+            className="w-full px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-left transition-colors hover:bg-white/[0.02] active:scale-[0.99]"
+          >
+            <div className="min-w-0">
+              <h2 className="text-base sm:text-lg font-black text-white">{t("section.payment")}</h2>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                {[
+                  { img: IMAGES.mtn, label: "MTN MoMo" },
+                  { img: IMAGES.orange, label: "Orange" },
+                  { img: IMAGES.paypal, label: "PayPal" },
+                  { img: IMAGES.crypto, label: "Crypto" },
+                  { img: IMAGES.gimac, label: "GIMAC" },
+                ].map((chip) => (
+                  <span
+                    key={chip.label}
+                    className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold"
+                    style={{ background: "var(--bg-elevated)", color: "var(--text-secondary)", boxShadow: "0 0 0 1px rgba(255,255,255,0.07)" }}
+                  >
+                    <Image src={chip.img} alt={chip.label} width={14} height={14} unoptimized className="w-3.5 h-3.5 rounded-full object-cover" />
+                    <span>{chip.label}</span>
+                  </span>
+                ))}
+                <span className="text-[11px] font-semibold" style={{ color: "var(--text-muted)" }}>
+                  + Iwopay · Express Union · UBA…
+                </span>
               </div>
             </div>
-          ))}
-        </div>
-        <div className="mt-6 text-center">
-          <Link href="/paiement" className="inline-flex items-center gap-2 px-6 py-3 rounded-full font-black text-sm text-white transition-opacity hover:opacity-80"
-            style={{ background: "#C9A84C22", border: "1px solid #C9A84C55" }}>
-            💨 Iwopay (OM et MoMo Cameroun), GIMAC, PayPal et crypto — voir les instructions →
-          </Link>
+
+            <span className="inline-flex items-center gap-2 shrink-0 text-xs font-black" style={{ color: "var(--gold)" }}>
+              <span>{paymentsOpen ? t("guide.click_close") : t("home.see_all")}</span>
+              <ChevronDown
+                size={16}
+                className="transition-transform duration-200"
+                style={{ transform: paymentsOpen ? "rotate(180deg)" : "rotate(0deg)" }}
+              />
+            </span>
+          </button>
+
+          {paymentsOpen && (
+            <div className="p-4 sm:p-6" style={{ background: "var(--bg-elevated)", borderTop: "1px solid var(--border)" }}>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                {([
+                  { image: IMAGES.mtn,         label: "MTN MoMo",                   sub: "Mobile Money",             emoji: "📱" },
+                  { image: IMAGES.orange,      label: "Orange Money",               sub: "Mobile Money",             emoji: "🟠" },
+                  { image: IMAGES.expressUnion, label: "Express Union",             sub: "Mobile Money",             emoji: "💙" },
+                  { image: IMAGES.yoomee,       label: "Yoomee Money",              sub: "Mobile Money",             emoji: "💜" },
+                  { image: IMAGES.paypal,       label: "PayPal Europe",             sub: t("home.pay.buy_sell"),     emoji: "🅿️" },
+                  { image: IMAGES.crypto,       label: t("home.pay.crypto_label"),  sub: "USDT · BTC · TRX",         emoji: "₿" },
+                  { image: null,                 label: t("home.pay.bank_label"),   sub: t("home.pay.bank_sub"),     emoji: "🏦" },
+                  { image: null,                 label: t("home.pay.cash_label"),   sub: t("home.pay.cash_sub"),     emoji: "💵" },
+                  { image: IMAGES.whatsapp,     label: "WhatsApp",                  sub: t("home.pay.wa_sub"),       emoji: "💬" },
+                  { image: null,                 label: t("home.pay.fast_label"),   sub: t("home.pay.fast_sub"),     emoji: "💨" },
+                  { image: IMAGES.gimac,         label: "Gimac",                     sub: t("home.pay.gimac_sub"),    emoji: "🌍" },
+                ] as Array<{ image: string | null; label: string; sub: string; emoji: string }>).map(p => (
+                  <div key={p.label} className="flex items-center gap-3 px-4 py-3 rounded-2xl"
+                    style={{ background: "var(--bg-card)", boxShadow: "var(--shadow-border)" }}>
+                    <div className="relative w-10 h-10 rounded-xl overflow-hidden shrink-0">
+                      {p.image ? (
+                        <Image src={p.image} alt={p.label} fill style={{ objectFit: "cover" }}
+                          className="outline outline-1 -outline-offset-1 outline-white/10" unoptimized />
+                      ) : (
+                        <span className="absolute inset-0 flex items-center justify-center text-xl">{p.emoji}</span>
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="font-black text-white text-sm truncate">{p.label}</p>
+                      <p className="text-xs truncate" style={{ color: "var(--text-muted)" }}>{p.sub}</p>
+                    </div>
+                  </div>
+                ))}
+                <Link
+                  href="/paiement"
+                  className="flex items-center justify-between gap-3 px-4 py-3 rounded-2xl transition-opacity hover:opacity-85"
+                  style={{ background: "rgba(201,168,76,0.12)", boxShadow: "0 0 0 1px rgba(201,168,76,0.38)" }}
+                >
+                  <div className="min-w-0">
+                    <p className="font-black text-sm truncate" style={{ color: "var(--gold)" }}>{t("home.see_all")}</p>
+                    <p className="text-xs truncate text-white/75">Iwopay · GIMAC · Crypto</p>
+                  </div>
+                  <span className="text-lg shrink-0" style={{ color: "var(--gold)" }}>→</span>
+                </Link>
+              </div>
+            </div>
+          )}
         </div>
       </section>
 
-      {/* ── TRUST BADGES ── */}
-      <section className="px-4 sm:px-6 lg:px-12 pb-16 max-w-7xl mx-auto">
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          {[
-            { icon: "🔒", title: "Paiement 100% sécurisé", sub: "MTN MoMo · Orange Money · Express Union" },
-            { icon: "✅", title: "Satisfait ou remboursé", sub: "Code défectueux ? Remplacé sans discussion." },
-            { icon: "🏅", title: "Codes authentiques garantis", sub: "Sources officielles · Depuis 2012" },
-          ].map(b => (
-            <div key={b.title} className="flex items-center gap-4 p-5 rounded-2xl"
-              style={{ background: "var(--bg-card)", border: "1px solid var(--border)" }}>
-              <span className="text-3xl shrink-0">{b.icon}</span>
-              <div>
-                <p className="font-black text-white text-sm">{b.title}</p>
-                <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>{b.sub}</p>
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* ── CTA WHATSAPP ── */}
-      <section className="px-4 sm:px-6 lg:px-12 pb-24 max-w-7xl mx-auto">
-        <div className="relative rounded-3xl overflow-hidden p-8 sm:p-14 text-center"
-          style={{ boxShadow: "var(--shadow-border)" }}>
-          {/* Banner background */}
+      {/* ── CTA WHATSAPP (Compact Conversion Bar) ── */}
+      <section className="px-4 sm:px-6 lg:px-12 pb-10 max-w-7xl mx-auto">
+        <div
+          className="relative rounded-2xl overflow-hidden px-5 py-5 sm:px-7 sm:py-6 flex flex-col lg:flex-row items-center justify-between gap-4"
+          style={{ boxShadow: "0 0 0 1px rgba(201,168,76,0.28)" }}
+        >
           <div className="absolute inset-0">
             <Image src={IMAGES.banner} alt="" fill style={{ objectFit: "cover", objectPosition: "center" }} unoptimized />
-            <div className="absolute inset-0" style={{ background: "rgba(10,10,10,0.72)" }} />
-            <div className="absolute inset-0" style={{ background: "radial-gradient(ellipse at 50% 100%, rgba(201,168,76,0.18) 0%, transparent 60%)" }} />
+            <div className="absolute inset-0" style={{ background: "rgba(10,10,10,0.82)" }} />
           </div>
-          <div className="relative">
-            <p className="text-4xl mb-4">💬</p>
-            <h2 className="text-3xl sm:text-4xl font-black text-white mb-3">
-              {t("section.cta.title")}
+          <div className="relative text-center lg:text-left min-w-0">
+            <h2 className="text-xl sm:text-2xl font-black text-white">
+              💬 {t("section.cta.title")}
             </h2>
-            <p className="text-base mb-8 max-w-md mx-auto" style={{ color: "rgba(255,255,255,0.75)" }}>
+            <p className="text-xs sm:text-sm mt-1" style={{ color: "rgba(255,255,255,0.75)" }}>
               {t("section.cta.sub")}
             </p>
-            <div className="flex flex-col sm:flex-row gap-4 justify-center">
-              <WAPopover
-                prefill="Je souhaite passer une commande."
-                dropDown
-                align="center"
-                className="inline-flex items-center justify-center gap-2 px-8 py-4 rounded-2xl font-black text-white text-base transition-[opacity,transform] duration-150 ease-out hover:opacity-85 active:scale-[0.96]"
-                style={{ background: "#25D366" }}
-              >
-                <Image src={IMAGES.whatsapp} alt="" width={20} height={20} unoptimized className="shrink-0" />
-                Ouvrir WhatsApp
-              </WAPopover>
-              <Link href="/services"
-                className="inline-flex items-center justify-center px-8 py-4 rounded-2xl font-black text-sm transition-[opacity,transform] duration-150 ease-out hover:opacity-85 active:scale-[0.96]"
-                style={{ background: "var(--bg-elevated)", color: "var(--text-secondary)", boxShadow: "var(--shadow-border)" }}>
-                Voir le catalogue
-              </Link>
-            </div>
+          </div>
+          <div className="relative flex flex-col sm:flex-row items-center gap-2.5 shrink-0">
+            <WAPopover
+              prefill={lang === "en" ? "Hello, I would like to place an order." : "Je souhaite passer une commande."}
+              dropDown
+              align="center"
+              className="w-[220px] sm:w-auto min-h-11 inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl font-black text-white text-xs sm:text-sm transition-[opacity,transform] duration-150 ease-out hover:opacity-85 active:scale-[0.96]"
+              style={{ background: "#25D366" }}
+            >
+              <Image src={IMAGES.whatsapp} alt="" width={18} height={18} unoptimized className="shrink-0" />
+              {t("home.open_wa")}
+            </WAPopover>
+            <Link
+              href="/services"
+              className="w-[220px] sm:w-auto min-h-11 inline-flex items-center justify-center px-5 py-2.5 rounded-xl font-black text-xs sm:text-sm transition-[opacity,transform] duration-150 ease-out hover:opacity-85 active:scale-[0.96]"
+              style={{ background: "var(--bg-elevated)", color: "var(--text-secondary)", boxShadow: "var(--shadow-border)" }}
+            >
+              {t("home.view_catalog")}
+            </Link>
           </div>
         </div>
       </section>

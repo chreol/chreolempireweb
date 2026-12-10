@@ -122,7 +122,11 @@ export default function OrderDetailsModal({
       const res = await fetch("/api/admin/orders", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(next === "CANCELLED" ? { id: order.id, status: "cancelled", cancelReason: cancelReason.trim() } : { id: order.id, workflow: next }),
+        body: JSON.stringify(
+          next === "CANCELLED"
+            ? { id: order.id, workflow: "CANCELLED", ...(cancelReason.trim() ? { cancelReason: cancelReason.trim() } : {}) }
+            : { id: order.id, workflow: next },
+        ),
       });
       if (!res.ok) {
         setError("Statut non mis à jour.");
@@ -367,18 +371,29 @@ export default function OrderDetailsModal({
       </label>
 
       {workflow === "CANCELLED" && (
-        <label className="block mt-4 text-xs font-bold" style={{ color: "var(--text-muted)" }}>
-          MOTIF D&apos;ANNULATION
-          <textarea
-            value={cancelReason}
-            onChange={e => setCancelReason(e.target.value)}
-            rows={2}
-            maxLength={300}
-            placeholder="Motif de l'annulation (affiché dans l'historique client)"
-            className="mt-1 w-full px-4 py-3 rounded-xl text-sm text-white outline-none resize-y"
-            style={{ background: "var(--bg-elevated)", border: "1px solid var(--border)" }}
-          />
-        </label>
+        <div className="mt-4">
+          <label className="block text-xs font-bold" style={{ color: "var(--text-muted)" }}>
+            MOTIF D&apos;ANNULATION
+            <textarea
+              value={cancelReason}
+              onChange={e => setCancelReason(e.target.value)}
+              rows={2}
+              maxLength={300}
+              placeholder="Motif de l'annulation (affiché dans l'historique client)"
+              className="mt-1 w-full px-4 py-3 rounded-xl text-sm text-white outline-none resize-y"
+              style={{ background: "var(--bg-elevated)", border: "1px solid var(--border)" }}
+            />
+          </label>
+          <button
+            type="button"
+            onClick={() => changeStatus("CANCELLED")}
+            disabled={busy === "status"}
+            className="mt-2 min-h-10 w-full rounded-xl text-xs font-black text-white disabled:opacity-50 active:scale-[0.96]"
+            style={{ background: "#DC2626" }}
+          >
+            {busy === "status" ? "Enregistrement..." : "Enregistrer le motif d'annulation"}
+          </button>
+        </div>
       )}
 
       <label className="block mt-4 text-xs font-bold" style={{ color: "var(--text-muted)" }} htmlFor="real-cost">

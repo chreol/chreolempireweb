@@ -4,6 +4,7 @@ import { auth } from "@/lib/auth";
 import { isAuthorizedInternal, unauthorized } from "@/lib/internalAuth";
 
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
 const SELECT_COLUMNS = "id,user_id,summary,total,status,payment_status,payment_method,client_name,client_email,client_phone,details,created_at";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -97,5 +98,7 @@ export async function GET(req: NextRequest): Promise<Response> {
     return Response.json({ error: "Erreur Supabase" }, { status: 502 });
   }
 
-  return Response.json(Array.isArray(data) ? data : []);
+  return Response.json(Array.isArray(data) ? data : [], {
+    headers: { "Cache-Control": "private, no-store, max-age=0" },
+  });
 }

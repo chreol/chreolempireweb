@@ -1,6 +1,7 @@
 "use client";
 
 import { CheckCircle2, ShieldAlert } from "lucide-react";
+import { useLanguage } from "@/contexts/LanguageContext";
 
 interface CouponTicketPreviewProps {
   type: "pcs" | "transcash";
@@ -19,6 +20,8 @@ export default function CouponTicketPreview({
   commissionPct = 0,
   rateFcfa = 0,
 }: CouponTicketPreviewProps) {
+  const { lang } = useLanguage();
+  const isEn = lang === "en";
   const isPcs = type === "pcs";
   const numAmount = parseFloat(amount) || 0;
   const cleanCode = isPcs ? code.trim().toUpperCase() : code.replace(/\D/g, "");
@@ -62,10 +65,10 @@ export default function CouponTicketPreview({
     >
       <div className="flex items-center justify-between gap-2 mb-3">
         <span className="text-[11px] font-black uppercase tracking-wider" style={{ color: "#25D366" }}>
-          Aperçu ticket {isPcs ? "PCS" : "Transcash"}
+          {isEn ? `${isPcs ? "PCS" : "Transcash"} ticket preview` : `Aperçu ticket ${isPcs ? "PCS" : "Transcash"}`}
         </span>
         <span className="text-[11px] font-semibold" style={{ color: "var(--text-muted)" }}>
-          Repère de saisie
+          {isEn ? "Input guide" : "Repère de saisie"}
         </span>
       </div>
 
@@ -128,10 +131,10 @@ export default function CouponTicketPreview({
             >
               <div>
                 <p className="text-[10px] font-extrabold uppercase tracking-wider text-black/70">
-                  Valeur nette à calculer
+                  {isEn ? "Net value to calculate" : "Valeur nette à calculer"}
                 </p>
                 <p className="text-[11px] text-black/60">
-                  Après déduction de {commissionPct}% PCS
+                  {isEn ? `After ${commissionPct}% PCS fee` : `Après déduction de ${commissionPct}% PCS`}
                 </p>
               </div>
               <div className="text-right tabular-nums">
@@ -209,15 +212,17 @@ export default function CouponTicketPreview({
           </span>
           <div className="min-w-0 flex-1">
             <p className="text-xs font-black tracking-wide text-amber-300">
-              Vérifiez avec votre ticket {isPcs ? "PCS" : "Transcash"}
+              {isEn ? `Check against your ${isPcs ? "PCS" : "Transcash"} ticket` : `Vérifiez avec votre ticket ${isPcs ? "PCS" : "Transcash"}`}
             </p>
             <p className="mt-0.5 text-[11px] leading-relaxed text-amber-100/85 text-pretty">
-              Contrôlez ces deux lignes sur votre reçu papier avant d&apos;envoyer :
+              {isEn
+                ? "Verify these two fields on your paper receipt before sending:"
+                : "Contrôlez ces deux lignes sur votre reçu papier avant d'envoyer :"}
             </p>
             <div className="mt-2 flex flex-wrap gap-1.5">
               {(isPcs
-                ? ["Code secret (10 car.)", "Crédit (€)"]
-                : ["VOTRE CODE (12 chiffres)", "Montant crédité"]
+                ? (isEn ? ["Secret code (10 chars)", "Credit (€)"] : ["Code secret (10 car.)", "Crédit (€)"])
+                : (isEn ? ["YOUR CODE (12 digits)", "Credited amount"] : ["VOTRE CODE (12 chiffres)", "Montant crédité"])
               ).map((item) => (
                 <span
                   key={item}

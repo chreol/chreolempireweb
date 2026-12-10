@@ -40,7 +40,7 @@ export default function StepGuide({ title, steps }: StepGuideProps) {
           <div className="min-w-0">
             <p className="font-black text-white text-sm truncate">{heading}</p>
             <p className="text-[11px] tabular-nums" style={{ color: "var(--text-muted)" }}>
-              {steps.length} étapes · Cliquer pour {open ? "fermer" : "lire"}
+              {steps.length} {t("guide.steps_unit")} · {open ? t("guide.click_close") : t("guide.click_read")}
             </p>
           </div>
         </div>

@@ -113,16 +113,19 @@ export function maskSensitiveCode(raw: string, kind: "coupon" | "card"): string 
   if (!clean) return "";
   if (clean.includes("••••") || clean.includes("****")) {
     if (kind === "card" && clean.length >= 10) {
-      const head = clean.slice(0, 4);
-      const tail = clean.slice(-4);
-      return `${head} •••• •••• ${tail}`;
+      const compact = clean.replace(/\s+/g, "");
+      const head = compact.match(/^(\d{1,6})/)?.[1] ?? compact.slice(0, 6).replace(/[•*]/g, "");
+      const tail = compact.match(/(\d{1,4})$/)?.[1] ?? compact.slice(-4).replace(/[•*]/g, "");
+      if (head && tail) {
+        return `${head} •••••• ${tail}`;
+      }
     }
     return clean;
   }
   if (kind === "card") {
     const compact = clean.replace(/\s+/g, "");
     if (compact.length <= 6) return "••••";
-    return `${compact.slice(0, 4)} •••• •••• ${compact.slice(-4)}`;
+    return `${compact.slice(0, 6)} •••••• ${compact.slice(-4)}`;
   }
   // Coupon : ex "0123654789" -> "0123••••89"
   if (clean.length > 6) {
