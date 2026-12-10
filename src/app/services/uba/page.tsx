@@ -20,6 +20,8 @@ import { Field } from "@/components/FormField";
 import { makeId } from "@/lib/uid";
 import PhoneVerifyNotice from "@/components/PhoneVerifyNotice";
 import { useAccountContact } from "@/lib/useAccountContact";
+import UbaCardPreview, { type UbaActiveField } from "@/components/services/UbaCardPreview";
+import MobileAutoHidePreview from "@/components/services/MobileAutoHidePreview";
 
 // FAQ en français pour le JSON-LD SEO
 const FAQ_FR = [
@@ -104,6 +106,7 @@ export default function UBAPage() {
   const [emailInput, setEmailInput] = useState<string | null>(null);
   const [amount, setAmount]     = useState("");
   const [errors, setErrors]     = useState<Record<string, string>>({});
+  const [activeField, setActiveField] = useState<UbaActiveField>(null);
 
   const defaultLocal9 = accountLocalPhone.slice(0, 9);
   const buyName = buyNameInput ?? accountName;
@@ -257,7 +260,7 @@ export default function UBAPage() {
   const inputErr  = { ...inputBase, borderColor: "#EF4444" };
 
   return (
-    <div className="max-w-2xl lg:max-w-3xl mx-auto px-4 sm:px-6 py-10">
+    <div className="max-w-2xl lg:max-w-5xl mx-auto px-4 sm:px-6 py-10">
       <div className="flex items-center gap-2 text-xs mb-6" style={{ color: "var(--text-muted)" }}>
         <a href="/services" className="hover:text-white transition-colors">{t("nav.services")}</a>
         <span>›</span>
@@ -453,8 +456,22 @@ export default function UBAPage() {
             )}
           </motion.div>
         ) : (
-          <motion.div key="recharge" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }} className="flex flex-col gap-5">
+          <motion.div key="recharge" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }} className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
 
+            <div className="lg:col-span-5 order-1 lg:order-2 lg:sticky lg:top-24">
+              <MobileAutoHidePreview label="Aperçu carte UBA">
+                <UbaCardPreview
+                  card6={card6}
+                  card4={card4}
+                  clientId={clientId}
+                  fullName={fullName}
+                  amount={amount}
+                  activeField={activeField}
+                />
+              </MobileAutoHidePreview>
+            </div>
+
+            <div className="lg:col-span-7 order-2 lg:order-1 flex flex-col gap-5">
             {/* Card digits — chiffres uniquement + auto-avance */}
             <div className="grid grid-cols-2 gap-3">
               <Field label={t("u.card6")} error={errors.card6}>
@@ -465,6 +482,8 @@ export default function UBAPage() {
                   maxLength={6}
                   inputMode="numeric"
                   pattern="[0-9]*"
+                  onFocus={() => setActiveField("card6")}
+                  onBlur={() => setActiveField(null)}
                   onChange={e => {
                     const v = e.target.value.replace(/\D/g, "").slice(0, 6);
                     setCard6(v);
@@ -484,6 +503,8 @@ export default function UBAPage() {
                   maxLength={4}
                   inputMode="numeric"
                   pattern="[0-9]*"
+                  onFocus={() => setActiveField("card4")}
+                  onBlur={() => setActiveField(null)}
                   onChange={e => {
                     const v = e.target.value.replace(/\D/g, "").slice(0, 4);
                     setCard4(v);
@@ -505,6 +526,8 @@ export default function UBAPage() {
                 maxLength={10}
                 inputMode="numeric"
                 pattern="[0-9]*"
+                onFocus={() => setActiveField("clientId")}
+                onBlur={() => setActiveField(null)}
                 onChange={e => {
                   const v = e.target.value.replace(/\D/g, "").slice(0, 10);
                   setClientId(v);
@@ -522,6 +545,8 @@ export default function UBAPage() {
                 type="text"
                 placeholder={t("u.name_ph")}
                 value={fullName}
+                onFocus={() => setActiveField("fullName")}
+                onBlur={() => setActiveField(null)}
                 onChange={e => { setFullName(e.target.value); setErrors(p => ({ ...p, fullName: "" })); }}
                 onKeyDown={e => e.key === "Enter" && refPhone.current?.focus({ preventScroll: true })}
                 className={inputCls}
@@ -590,6 +615,8 @@ export default function UBAPage() {
                 inputMode="numeric"
                 pattern="[0-9]*"
                 maxLength={6}
+                onFocus={() => setActiveField("amount")}
+                onBlur={() => setActiveField(null)}
                 onChange={e => {
                   const v = e.target.value.replace(/\D/g, "").slice(0, 6);
                   if (parseInt(v || "0") <= 500000) {
@@ -680,6 +707,7 @@ export default function UBAPage() {
                 </WAPopover>
               </div>
 
+            </div>
             </div>
           </motion.div>
         )}

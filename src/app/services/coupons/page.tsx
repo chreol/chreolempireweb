@@ -19,6 +19,8 @@ import { makeId } from "@/lib/uid";
 import OrderSuccessModal from "@/components/checkout/OrderSuccessModal";
 import PhoneVerifyNotice from "@/components/PhoneVerifyNotice";
 import { useAccountContact } from "@/lib/useAccountContact";
+import CouponTicketPreview from "@/components/services/CouponTicketPreview";
+import MobileAutoHidePreview from "@/components/services/MobileAutoHidePreview";
 
 // FAQ en français pour le JSON-LD SEO
 const FAQ_FR = [
@@ -204,7 +206,7 @@ export default function CouponsPage() {
   const inputErr  = { ...inputBase, borderColor: "#EF4444" };
 
   return (
-    <div className="max-w-xl lg:max-w-2xl mx-auto px-4 sm:px-6 py-10">
+    <div className="max-w-xl lg:max-w-5xl mx-auto px-4 sm:px-6 py-10">
       <div className="flex items-center gap-2 text-xs mb-6" style={{ color: "var(--text-muted)" }}>
         <a href="/services" className="hover:text-white transition-colors">{t("nav.services")}</a>
         <span>›</span>
@@ -239,6 +241,21 @@ export default function CouponsPage() {
         ))}
       </div>
 
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="lg:col-span-5 order-1 lg:order-2 lg:sticky lg:top-24">
+        <MobileAutoHidePreview label={`Aperçu ticket ${type === "pcs" ? "PCS Mastercard" : "Transcash"}`}>
+          <CouponTicketPreview
+            type={type}
+            amount={amount}
+            code={code}
+            showCode={showCode}
+            commissionPct={rate.commission}
+            rateFcfa={rate.rate}
+          />
+        </MobileAutoHidePreview>
+      </div>
+
+      <div className="lg:col-span-7 order-2 lg:order-1">
       <div className="flex flex-col gap-5">
         <Field label={t("cp.value")} error={errors.amount}>
           <input
@@ -433,6 +450,8 @@ export default function CouponsPage() {
           <Image src={IMAGES.whatsapp} alt="" width={20} height={20} unoptimized className="shrink-0" />
           {t("cp.wa_start")}
         </WAPopover>
+      </div>
+      </div>
       </div>
 
       <div className="mt-8 rounded-2xl overflow-hidden" style={{ background: "var(--bg-card)", border: "1px solid var(--border)" }}>
