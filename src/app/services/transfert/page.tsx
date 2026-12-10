@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { ChevronDown, Folder, FolderOpen } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { CONTACT, IWOPAY_SCOPE, MTN_MONEY } from '@/lib/services';
@@ -12,6 +13,8 @@ import { useAccountContact } from "@/lib/useAccountContact";
 
 export default function TransfertPage() {
   const { showToast } = useToast();
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [faqOpen, setFaqOpen] = useState(false);
 
   return (
     <div className="max-w-3xl mx-auto px-4 py-10">
@@ -111,28 +114,74 @@ export default function TransfertPage() {
         </div>
       </section>
 
-      <section className="rounded-2xl p-6 mb-6" style={{ background: "var(--bg-card)", border: "1px solid var(--border)" }}>
-        <h2 className="text-2xl font-bold mb-3">👉 COMMENT INITIER UN TRANSFERT D&apos;ARGENT</h2>
-        <ol className="list-decimal list-inside text-sm space-y-2">
-          <li>Choisissez la destination et le montant dans notre formulaire.</li>
-          <li>Vérifiez les frais estimés affichés sous le champ montant.</li>
-          <li>Fournissez les coordonnées complètes du bénéficiaire (numéro, nom, réseau).</li>
-          <li>Choisissez le mode de paiement (MTN/Orange/Crypto/Virement).</li>
-          <li>Validez la demande — vous recevrez une confirmation et un message pour finaliser le paiement.</li>
-          <li>Après confirmation du paiement, nous traitons le transfert et le bénéficiaire reçoit les fonds.</li>
-        </ol>
+      <section className="rounded-2xl overflow-hidden mb-4" style={{ background: "var(--bg-card)", border: "1px solid var(--border)" }}>
+        <button
+          type="button"
+          onClick={() => setGuideOpen((v) => !v)}
+          aria-expanded={guideOpen}
+          className="w-full min-h-12 px-5 py-4 flex items-center justify-between gap-3 text-left transition-colors hover:bg-white/[0.03]"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl"
+              style={{ background: "rgba(201,168,76,0.14)", color: "var(--gold)" }}
+            >
+              {guideOpen ? <FolderOpen size={16} /> : <Folder size={16} />}
+            </span>
+            <h2 className="text-sm sm:text-base font-black text-white">👉 COMMENT INITIER UN TRANSFERT D&apos;ARGENT</h2>
+          </div>
+          <ChevronDown
+            size={18}
+            className="shrink-0 transition-transform duration-200"
+            style={{ color: "var(--gold)", transform: guideOpen ? "rotate(180deg)" : "rotate(0deg)" }}
+          />
+        </button>
+        {guideOpen && (
+          <div className="px-6 pb-6 pt-3" style={{ borderTop: "1px solid var(--border)" }}>
+            <ol className="list-decimal list-inside text-sm space-y-2">
+              <li>Choisissez la destination et le montant dans notre formulaire.</li>
+              <li>Vérifiez les frais estimés affichés sous le champ montant.</li>
+              <li>Fournissez les coordonnées complètes du bénéficiaire (numéro, nom, réseau).</li>
+              <li>Choisissez le mode de paiement (MTN/Orange/Crypto/Virement).</li>
+              <li>Validez la demande — vous recevrez une confirmation et un message pour finaliser le paiement.</li>
+              <li>Après confirmation du paiement, nous traitons le transfert et le bénéficiaire reçoit les fonds.</li>
+            </ol>
+          </div>
+        )}
       </section>
 
-      <section className="rounded-2xl p-6 mb-6" style={{ background: "var(--bg-card)", border: "1px solid var(--border)" }}>
-        <h2 className="text-2xl font-bold mb-3">❓ FAQ — Transfert d&apos;argent</h2>
-        <div className="space-y-3 text-sm">
-          {faq.map((q, i: number) => (
-            <div key={i}>
-              <p className="font-bold">{q.question}</p>
-              <p>{q.answer}</p>
-            </div>
-          ))}
-        </div>
+      <section className="rounded-2xl overflow-hidden mb-6" style={{ background: "var(--bg-card)", border: "1px solid var(--border)" }}>
+        <button
+          type="button"
+          onClick={() => setFaqOpen((v) => !v)}
+          aria-expanded={faqOpen}
+          className="w-full min-h-12 px-5 py-4 flex items-center justify-between gap-3 text-left transition-colors hover:bg-white/[0.03]"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl"
+              style={{ background: "rgba(201,168,76,0.14)", color: "var(--gold)" }}
+            >
+              {faqOpen ? <FolderOpen size={16} /> : <Folder size={16} />}
+            </span>
+            <h2 className="text-sm sm:text-base font-black text-white">❓ FAQ — Transfert d&apos;argent ({faq.length} questions)</h2>
+          </div>
+          <ChevronDown
+            size={18}
+            className="shrink-0 transition-transform duration-200"
+            style={{ color: "var(--gold)", transform: faqOpen ? "rotate(180deg)" : "rotate(0deg)" }}
+          />
+        </button>
+        {faqOpen && (
+          <div className="px-6 pb-6 pt-3 space-y-3 text-sm" style={{ borderTop: "1px solid var(--border)" }}>
+            {faq.map((q, i: number) => (
+              <div key={i}>
+                <p className="font-bold text-white">{q.question}</p>
+                <p style={{ color: "var(--text-secondary)" }}>{q.answer}</p>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       <section className="rounded-2xl p-6 mb-6" style={{ background: "var(--bg-card)", border: "1px solid var(--border)" }}>

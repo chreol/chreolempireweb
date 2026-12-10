@@ -207,6 +207,20 @@ function pricedTotal(p: NotifyPayload): NotifyPayload {
     };
   }
 
+  if (postedCommission > 0 && posted === itemBase + postedCommission && items.some((i) => /^échange momo/i.test(i.name))) {
+    return {
+      ...p,
+      items,
+      total: posted,
+      serviceTotal: posted,
+      operatorFee: 0,
+      operatorFeeLabel: undefined,
+      depositAmount: posted,
+      commission: postedCommission,
+      commissionLabel: p.commissionLabel || "Commission échange (1 %)",
+    };
+  }
+
   const candidates = [itemBase];
   if (postedCommission > 0 && postedCommission !== feeOf(itemBase)) candidates.push(itemBase + postedCommission);
   if (posted > 0) candidates.push(posted);

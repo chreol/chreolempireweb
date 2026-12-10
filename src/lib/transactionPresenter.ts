@@ -16,6 +16,7 @@ export type TransactionFlow = "BUY" | "SELL";
 export type ReceiptRow = {
   label: string;
   value: string;
+  rawValue?: string;
   highlight?: boolean;
   sensitive?: boolean;
 };
@@ -281,10 +282,22 @@ function extractFlow(
     : "BUY";
 }
 
-function pushNonEmpty(rows: ReceiptRow[], label: string, value: string, options?: { highlight?: boolean; sensitive?: boolean }) {
+function pushNonEmpty(
+  rows: ReceiptRow[],
+  label: string,
+  value: string,
+  options?: { highlight?: boolean; sensitive?: boolean; rawValue?: string },
+) {
   const trimmed = value.trim();
   if (!trimmed) return;
-  rows.push({ label, value: trimmed, ...options });
+  const rawTrimmed = options?.rawValue?.trim();
+  rows.push({
+    label,
+    value: trimmed,
+    highlight: options?.highlight,
+    sensitive: options?.sensitive,
+    ...(rawTrimmed && rawTrimmed !== trimmed ? { rawValue: rawTrimmed } : {}),
+  });
 }
 
 function buildPaymentRows(
@@ -368,7 +381,7 @@ function buildCouponRows(
   const rows: ReceiptRow[] = [];
   pushNonEmpty(rows, "Type de coupon", couponType);
   pushNonEmpty(rows, "Valeur", valueDisplay);
-  pushNonEmpty(rows, "Code du coupon", codeDisplay, { sensitive: true });
+  pushNonEmpty(rows, "Code du coupon", codeDisplay, { sensitive: true, rawValue: rawCode });
   pushNonEmpty(rows, "Opérateur de réception", payoutOperator);
   pushNonEmpty(rows, "Numéro de réception", payoutPhone);
   pushNonEmpty(rows, "Nom du bénéficiaire", beneficiary);
@@ -405,7 +418,7 @@ function buildUbaRows(
   const sendAmount = num(firstItem.price) || num(details.serviceTotal) || num(order.total);
 
   const rows: ReceiptRow[] = [];
-  pushNonEmpty(rows, "Numéro de carte", cardDisplay, { sensitive: true });
+  pushNonEmpty(rows, "Numéro de carte", cardDisplay, { sensitive: true, rawValue: rawCard });
   pushNonEmpty(rows, "Client ID", clientId);
   pushNonEmpty(rows, "Nom de la carte", cardName);
   pushNonEmpty(rows, "Numéro de réception", receptionPhone);
@@ -574,12 +587,20 @@ function buildCryptoRows(
     const rateVal = explicitRate > 0 ? explicitRate : (matchedCrypto?.sellRate ?? cryptoPayUsdRate());
     const rateUnit = matchedCrypto ? matchedCrypto.unit : "USD";
     const rateDisplay = `1 ${rateUnit} = ${rateVal.toLocaleString("fr-FR")} FCFA`;
-    const totalPay = num(details.depositAmount) || num(order.total);
+    const baseFcfa = num(details.serviceTotal) || num(firstItem.price);
+    const fee = num(details.operatorFee) > 0 ? num(details.operatorFee) : num(details.commission);
+    const totalPay = num(details.depositAmount) || num(order.total) || (baseFcfa + fee);
 
     pushNonEmpty(rows, "Réseau", network);
     pushNonEmpty(rows, "Quantité crypto", qtyDisplay);
     pushNonEmpty(rows, "Adresse Wallet du client", wallet);
     pushNonEmpty(rows, "Taux", rateDisplay);
+    if (baseFcfa > 0) {
+      pushNonEmpty(rows, "Montant de base", formatFcfa(baseFcfa));
+    }
+    if (fee > 0) {
+      pushNonEmpty(rows, "Frais opérateur", formatFcfa(fee));
+    }
     if (totalPay > 0) {
       pushNonEmpty(rows, "Total à payer", formatFcfa(totalPay), { highlight: true });
     }
@@ -610,6 +631,54 @@ function buildCryptoRows(
   return rows;
 }
 
+export function parseGiftCardItemValue(item: Record<string, unknown>): string {
+  const segments = splitDetailSegments(item.details);
+  const fromDetails = findSegmentValue(segments, [/^valeur(?:\s+de\s+la\s+carte)?/i, /^montant/i]);
+  if (fromDetails) return fromDetails;
+
+  const rawAmount = str(item.amount);
+  if (rawAmount) {
+    const beforeDash = rawAmount.split(/\s+[—–]\s+/)[0]?.trim() ?? "";
+    const candidate = beforeDash || rawAmount;
+    if (candidate && !/^\d+(?:[\s.,]\d+)?\s*(?:FCFA|XAF|F)?$/i.test(candidate)) {
+      return candidate;
+    }
+  }
+
+  const name = str(item.name);
+  const nameMatch =
+    name.match(/(\d+(?:[.,]\d+)?\s*(?:€|\$|£|USD|EUR|GBP|Robux|UC))(?=\s|$|[\[\](),])/i) ??
+    name.match(/((?:€|\$|£)\s*\d+(?:[.,]\d+)?)/i);
+  if (nameMatch) return nameMatch[1].trim();
+
+  return "";
+}
+
+function extractGiftCardValue(
+  order: OrderPresenterInput,
+  details: Record<string, unknown>,
+  items: Record<string, unknown>[],
+): string {
+  const explicit =
+    str(details.gift_card_value) ||
+    str(details.card_value) ||
+    str(details.cardValue);
+  if (explicit) return explicit;
+
+  const itemValues = items
+    .map((it) => parseGiftCardItemValue(it))
+    .filter(Boolean);
+  if (itemValues.length > 0) {
+    return itemValues.join(", ");
+  }
+
+  const summary = str(order.summary);
+  const summaryMatch =
+    summary.match(/(\d+(?:[.,]\d+)?\s*(?:€|\$|£|USD|EUR|GBP|Robux|UC))(?=\s|$|[\[\](),])/i) ??
+    summary.match(/((?:€|\$|£)\s*\d+(?:[.,]\d+)?)/i);
+  return summaryMatch ? summaryMatch[1].trim() : "";
+}
+
 function buildGiftCardRows(
   order: OrderPresenterInput,
   details: Record<string, unknown>,
@@ -626,6 +695,8 @@ function buildGiftCardRows(
         .join(", ")
     : str(order.summary);
 
+  const cardValue = extractGiftCardValue(order, details, items);
+
   const itemsBaseSum = items.reduce((sum, it) => {
     const qty = Math.max(1, Math.round(num(it.qty) || 1));
     return sum + num(it.price) * qty;
@@ -637,6 +708,7 @@ function buildGiftCardRows(
 
   const rows: ReceiptRow[] = [];
   pushNonEmpty(rows, "Type de service", serviceLabel);
+  pushNonEmpty(rows, "Valeur de la carte", cardValue);
   if (baseAmount > 0) {
     pushNonEmpty(rows, "Montant de base", formatFcfa(baseAmount));
   }
@@ -673,9 +745,13 @@ function buildOtherRows(
     pushNonEmpty(rows, "Type de service", str(order.summary));
   }
 
-  const fee = num(details.operatorFee) > 0 ? num(details.operatorFee) : num(details.commission);
-  if (fee > 0) {
-    pushNonEmpty(rows, "Frais opérateur", formatFcfa(fee));
+  const opFee = num(details.operatorFee);
+  const serviceCommission = num(details.commission);
+  if (serviceCommission > 0 && serviceCommission !== opFee) {
+    pushNonEmpty(rows, str(details.commissionLabel) || "Commission", formatFcfa(serviceCommission));
+  }
+  if (opFee > 0) {
+    pushNonEmpty(rows, "Frais opérateur", formatFcfa(opFee));
   }
   const totalAmount = num(details.depositAmount) || num(details.serviceTotal) || num(order.total);
   if (totalAmount > 0) {
@@ -708,6 +784,7 @@ function resolveServiceTitle(
 }
 
 function resolveValueLabel(
+  order: OrderPresenterInput,
   category: TransactionCategory,
   details: Record<string, unknown>,
   items: Record<string, unknown>[],
@@ -723,6 +800,9 @@ function resolveValueLabel(
       if (m) eur = Number(m[1].replace(",", "."));
     }
     return formatEurCompact(eur);
+  }
+  if (category === "GIFT_CARD") {
+    return extractGiftCardValue(order, details, items);
   }
   return "";
 }
@@ -769,7 +849,7 @@ export function presentTransaction(
       : buildPaymentRows(order, details, category);
 
   const serviceTitle = resolveServiceTitle(category, flow, order, details, items);
-  const valueLabel = resolveValueLabel(category, details, items);
+  const valueLabel = resolveValueLabel(order, category, details, items);
 
   const firstItem = items[0] ?? {};
   const firstItemSegments = splitDetailSegments(firstItem.details);

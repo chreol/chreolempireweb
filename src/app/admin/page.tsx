@@ -6,6 +6,7 @@ import OrderDetailsModal from "@/components/admin/OrderDetailsModal";
 import AdminShell from "@/components/admin/AdminShell";
 import { patchForWorkflow, workflowOf, type OrderWorkflow } from "@/lib/orderWorkflow";
 import { SERVICE_LABEL, SERVICES, isPayoutService, orderServiceKey } from "@/lib/orderService";
+import { parseGiftCardItemValue, presentTransaction } from "@/lib/transactionPresenter";
 
 const SERVICES_LIST = SERVICES;
 
@@ -149,7 +150,7 @@ interface Order {
     service?: string;
     flow?: string | null;
     is_payout_service?: boolean;
-    items?: { name: string; qty: number; price: number }[];
+    items?: { name: string; qty: number; price: number; amount?: string; details?: string }[];
     operatorFee?: number;
     operatorFeeLabel?: string;
     serviceTotal?: number;
@@ -680,6 +681,12 @@ function AdminDashboard() {
                       ? STATUS_LABEL.cancelled
                       : STATUS_LABEL.pending;
                 const expanded = expandedId === order.id;
+                const presented = presentTransaction(order, "admin");
+                const giftCardValue = presented.category === "GIFT_CARD" ? presented.valueLabel : "";
+                const summaryText =
+                  giftCardValue && order.summary && !order.summary.includes(giftCardValue)
+                    ? `${order.summary} — Valeur : ${giftCardValue}`
+                    : order.summary || (giftCardValue ? `Valeur : ${giftCardValue}` : "");
                 return (
                   <div key={order.id} className="rounded-2xl overflow-hidden"
                     style={{ background: "var(--bg-card)", border: "1px solid var(--border)" }}>
@@ -707,12 +714,20 @@ function AdminDashboard() {
                             {order.total?.toLocaleString("fr-FR")} FCFA
                           </p>
                           <p className="text-xs" style={{ color: "var(--text-muted)" }}>{SERVICE_LABEL[orderServiceKey(order)]}</p>
+                          {giftCardValue && (
+                            <span
+                              className="text-xs font-bold px-2 py-0.5 rounded-full"
+                              style={{ background: "rgba(201,168,76,0.14)", color: "var(--gold)" }}
+                            >
+                              Valeur : {giftCardValue}
+                            </span>
+                          )}
                           <p className="text-xs" style={{ color: "var(--text-muted)" }}>{order.payment_method}</p>
                         </div>
                         <p className="text-xs truncate mt-0.5" style={{ color: "var(--text-secondary)" }}>
                           {order.client_name} · {order.client_email || order.client_phone}
                         </p>
-                        <p className="text-xs truncate" style={{ color: "var(--text-muted)" }}>{order.summary}</p>
+                        <p className="text-xs truncate" style={{ color: "var(--text-muted)" }}>{summaryText}</p>
                       </div>
                       {/* Date */}
                       <p className="text-xs shrink-0 hidden sm:block" style={{ color: "var(--text-muted)" }}>
@@ -737,15 +752,27 @@ function AdminDashboard() {
                         {order.details?.items && order.details.items.length > 0 && (
                           <div>
                             <p className="text-xs font-bold uppercase tracking-wider mb-2" style={{ color: "var(--text-muted)" }}>Articles</p>
-                            {order.details.items.map((item, i) => (
-                              <div key={i} className="flex justify-between text-sm py-1"
-                                style={{ borderBottom: "1px solid var(--border)", color: "var(--text-secondary)" }}>
-                                <span>{item.name} ×{item.qty}</span>
-                                <span className="font-bold" style={{ color: "var(--gold)" }}>
-                                  {(item.price * item.qty).toLocaleString("fr-FR")} F
-                                </span>
-                              </div>
-                            ))}
+                            {order.details.items.map((item, i) => {
+                              const itemValue =
+                                presented.category === "GIFT_CARD"
+                                  ? parseGiftCardItemValue(item as Record<string, unknown>) || (i === 0 ? giftCardValue : "")
+                                  : "";
+                              return (
+                                <div key={i} className="py-1" style={{ borderBottom: "1px solid var(--border)" }}>
+                                  <div className="flex justify-between text-sm" style={{ color: "var(--text-secondary)" }}>
+                                    <span>{item.name} ×{item.qty}</span>
+                                    <span className="font-bold" style={{ color: "var(--gold)" }}>
+                                      {(item.price * item.qty).toLocaleString("fr-FR")} F
+                                    </span>
+                                  </div>
+                                  {itemValue && (
+                                    <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
+                                      Valeur : <span className="font-bold text-white">{itemValue}</span>
+                                    </p>
+                                  )}
+                                </div>
+                              );
+                            })}
                           </div>
                         )}
 

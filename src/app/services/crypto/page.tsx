@@ -110,6 +110,10 @@ export default function CryptoPage() {
 
   const fcfaReceived   = direction === "sell" ? Math.round(typedFcfa) : 0;
   const cryptoReceived = direction === "buy" && crypto.sellRate > 0 ? typedFcfa / crypto.sellRate : 0;
+  const buyBaseFcfa    = direction === "buy" ? Math.round(typedFcfa) : 0;
+  const buyOperatorFee = direction === "buy" && payOp ? collectionFee(buyBaseFcfa, payOp) : 0;
+  const buyOperatorFeeLabel = direction === "buy" && payOp ? collectionFeeLabel(payOp) : "";
+  const buyTotalFcfa   = buyBaseFcfa + buyOperatorFee;
 
   function selectCrypto(id: string) {
     setCryptoId(id);
@@ -159,7 +163,8 @@ export default function CryptoPage() {
         `Email : ${email}`,
       ].join("\n");
     }
-    return `Crypto : ${crypto.name} | Réseau : ${network} | Je paie : ${typedFcfa.toLocaleString("fr-FR")} FCFA (${numAmount.toLocaleString("fr-FR")} ${fiat === "USD" ? "USD" : "FCFA"})\nWallet : ${walletAddr}\nEmail : ${email}`;
+    const feeSegment = buyOperatorFee > 0 ? ` | Commission (${buyOperatorFeeLabel}) : ${buyOperatorFee.toLocaleString("fr-FR")} FCFA` : "";
+    return `Crypto : ${crypto.name} | Réseau : ${network} | Montant de base : ${buyBaseFcfa.toLocaleString("fr-FR")} FCFA (${numAmount.toLocaleString("fr-FR")} ${fiat === "USD" ? "USD" : "FCFA"})${feeSegment} | Total à payer : ${buyTotalFcfa.toLocaleString("fr-FR")} FCFA\nWallet : ${walletAddr}\nEmail : ${email}`;
   }
 
   function buildMsgPlain() {
@@ -187,7 +192,8 @@ export default function CryptoPage() {
       ].join("\n");
     }
     const payPart = payOp ? `\nPaiement : ${resolvePaymentMethod(payOp)}${payLine ? `\n${payLine}` : ""}` : "";
-    return `📥 ACHAT CRYPTO${ref ? ` — ${ref}` : ""}\nCrypto : ${crypto.name} (${crypto.fullName})\nRéseau : ${network}\nSaisi : ${numAmount.toLocaleString("fr-FR")} ${fiat === "USD" ? "USD" : "FCFA"}\nJe paie : ${typedFcfa.toLocaleString("fr-FR")} FCFA\nÀ recevoir : ${cryptoReceived.toFixed(6)} ${crypto.unit}${payPart}\n\nWallet : ${walletAddr}\nEmail : ${email}`;
+    const feeLine = buyOperatorFee > 0 ? `\nCommission (${buyOperatorFeeLabel}) : ${buyOperatorFee.toLocaleString("fr-FR")} FCFA` : "";
+    return `📥 ACHAT CRYPTO${ref ? ` — ${ref}` : ""}\nCrypto : ${crypto.name} (${crypto.fullName})\nRéseau : ${network}\nSaisi : ${numAmount.toLocaleString("fr-FR")} ${fiat === "USD" ? "USD" : "FCFA"}\nMontant de base : ${buyBaseFcfa.toLocaleString("fr-FR")} FCFA${feeLine}\nTotal à payer : ${buyTotalFcfa.toLocaleString("fr-FR")} FCFA\nÀ recevoir : ${cryptoReceived.toFixed(6)} ${crypto.unit}${payPart}\n\nWallet : ${walletAddr}\nEmail : ${email}`;
   }
 
   async function sendNotification() {
@@ -407,11 +413,29 @@ export default function CryptoPage() {
                 </>
               ) : (
                 <>
-                  <CalcRow label={t("c.fcfa_to_pay")} value={`${typedFcfa.toLocaleString("fr-FR")} FCFA`} />
+                  <CalcRow label="Montant de base" value={`${buyBaseFcfa.toLocaleString("fr-FR")} FCFA`} />
                   <CalcRow label={t("common.network")} value={network} />
                   <CalcRow label={t("c.sell_rate")} value={`1 ${crypto.unit} = ${crypto.sellRate.toLocaleString("fr-FR")} FCFA`} />
-                  <CalcRow label="Commission" value={t("common.commission_0")} />
+                  <CalcRow
+                    label="Commission"
+                    value={
+                      !payOp
+                        ? "Selon opérateur"
+                        : buyOperatorFee > 0
+                          ? `${buyOperatorFee.toLocaleString("fr-FR")} FCFA (${buyOperatorFeeLabel})`
+                          : "0 FCFA"
+                    }
+                  />
                   <CalcRow label={t("common.you_receive")} value={`${cryptoReceived.toFixed(6)} ${crypto.unit}`} highlight />
+                  <div
+                    className="mt-2 pt-2 flex items-center justify-between gap-3"
+                    style={{ borderTop: "1px solid rgba(255,255,255,0.1)" }}
+                  >
+                    <span className="text-xs font-black uppercase tracking-wider text-white">Total à payer</span>
+                    <span className="text-lg font-black tabular-nums" style={{ color: "var(--gold)" }}>
+                      {buyTotalFcfa.toLocaleString("fr-FR")} FCFA
+                    </span>
+                  </div>
                 </>
               )}
             </motion.div>
@@ -660,7 +684,7 @@ export default function CryptoPage() {
               <PaymentMethodSelector
                 value={payOp}
                 onChange={(opId) => { setPayOp(opId); setErrors(p => ({ ...p, payOp: "" })); }}
-                amount={Math.round(typedFcfa)}
+                amount={buyBaseFcfa}
                 motif={`Achat ${crypto.name} (${network})`}
                 required
                 error={errors.payOp}
@@ -668,6 +692,34 @@ export default function CryptoPage() {
                 onProofFile={setProofFile}
                 onInstructionLine={setPayLine}
               />
+              {numAmount > 0 && (
+                <div
+                  className="rounded-2xl p-4 flex flex-col gap-1.5"
+                  style={{ background: "var(--bg-elevated)", border: "1px solid var(--border-strong)" }}
+                >
+                  <div className="flex items-center justify-between text-xs" style={{ color: "var(--text-secondary)" }}>
+                    <span>Montant de base</span>
+                    <span className="font-bold text-white tabular-nums">{buyBaseFcfa.toLocaleString("fr-FR")} FCFA</span>
+                  </div>
+                  <div className="flex items-center justify-between text-xs" style={{ color: "var(--text-secondary)" }}>
+                    <span>Commission{buyOperatorFee > 0 && buyOperatorFeeLabel ? ` (${buyOperatorFeeLabel})` : ""}</span>
+                    <span className="font-bold text-white tabular-nums">
+                      {!payOp
+                        ? "Selon opérateur"
+                        : `${buyOperatorFee.toLocaleString("fr-FR")} FCFA`}
+                    </span>
+                  </div>
+                  <div
+                    className="mt-1 pt-2 flex items-center justify-between"
+                    style={{ borderTop: "1px solid var(--border)" }}
+                  >
+                    <span className="text-xs font-black uppercase tracking-wider text-white">Total à payer</span>
+                    <span className="text-xl font-black tabular-nums" style={{ color: "var(--gold)" }}>
+                      {buyTotalFcfa.toLocaleString("fr-FR")} FCFA
+                    </span>
+                  </div>
+                </div>
+              )}
             </>
           )}
         </motion.div>

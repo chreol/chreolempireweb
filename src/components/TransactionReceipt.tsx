@@ -1,5 +1,7 @@
 "use client";
 
+import { useState } from "react";
+import { Eye, EyeOff } from "lucide-react";
 import type { PresentedTransaction, ReceiptRow } from "@/lib/transactionPresenter";
 
 function ReceiptRowList({
@@ -9,25 +11,46 @@ function ReceiptRowList({
   rows: ReceiptRow[];
   compact?: boolean;
 }) {
+  const [revealed, setRevealed] = useState<Record<number, boolean>>({});
+
   return (
     <ul className={compact ? "mt-2 flex flex-col gap-1.5" : "mt-3 flex flex-col gap-2"}>
-      {rows.map((row, i) => (
-        <li
-          key={`${row.label}-${i}`}
-          className={`flex items-start justify-between gap-3 ${compact ? "text-xs" : "text-sm"}`}
-        >
-          <span style={{ color: "var(--text-muted)" }}>{row.label}</span>
-          <span
-            className="text-right font-bold break-words"
-            style={{
-              color: row.highlight ? "var(--gold)" : "#FFFFFF",
-              fontVariantNumeric: "tabular-nums",
-            }}
+      {rows.map((row, i) => {
+        const canToggle = Boolean(row.sensitive && row.rawValue && row.rawValue !== row.value);
+        const isShown = Boolean(revealed[i]);
+        const displayedValue = canToggle && isShown ? row.rawValue : row.value;
+
+        return (
+          <li
+            key={`${row.label}-${i}`}
+            className={`flex items-center justify-between gap-3 ${compact ? "text-xs" : "text-sm"}`}
           >
-            {row.value}
-          </span>
-        </li>
-      ))}
+            <span style={{ color: "var(--text-muted)" }}>{row.label}</span>
+            <span className="flex items-center justify-end gap-2">
+              <span
+                className={`text-right font-bold break-words ${row.sensitive ? "font-mono" : ""}`}
+                style={{
+                  color: row.highlight ? "var(--gold)" : "#FFFFFF",
+                  fontVariantNumeric: "tabular-nums",
+                }}
+              >
+                {displayedValue}
+              </span>
+              {canToggle && (
+                <button
+                  type="button"
+                  onClick={() => setRevealed((prev) => ({ ...prev, [i]: !prev[i] }))}
+                  aria-label={isShown ? `Masquer ${row.label.toLowerCase()}` : `Afficher ${row.label.toLowerCase()} en entier`}
+                  title={isShown ? "Masquer" : "Afficher le numéro complet"}
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-white/75 transition-colors hover:border-[var(--gold)]/50 hover:text-[var(--gold)] active:scale-[0.96]"
+                >
+                  {isShown ? <EyeOff size={14} /> : <Eye size={14} />}
+                </button>
+              )}
+            </span>
+          </li>
+        );
+      })}
     </ul>
   );
 }

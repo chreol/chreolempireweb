@@ -6,7 +6,7 @@ import { patchForWorkflow, workflowOf, type OrderWorkflow } from "@/lib/orderWor
 import { paymentProcedureText } from "@/lib/services";
 import { isPayoutService } from "@/lib/orderService";
 import TransactionReceipt from "@/components/TransactionReceipt";
-import { parseOrderItems, presentTransaction } from "@/lib/transactionPresenter";
+import { parseGiftCardItemValue, parseOrderItems, presentTransaction } from "@/lib/transactionPresenter";
 
 export interface AdminOrderView {
   id: string;
@@ -295,6 +295,11 @@ export default function OrderDetailsModal({
           const row = asRecord(item);
           const qty = Number(row.qty ?? 1);
           const price = Number(row.price ?? row.amount ?? 0);
+          const itemValue = presented.category === "GIFT_CARD"
+            ? parseGiftCardItemValue(row) || (i === 0 ? presented.valueLabel : "")
+            : i === 0
+              ? presented.valueLabel
+              : "";
           return (
             <div key={i} className="py-1" style={{ borderBottom: "1px solid var(--border)" }}>
               <div className="flex justify-between gap-3 text-sm" style={{ color: "var(--text-secondary)" }}>
@@ -303,9 +308,9 @@ export default function OrderDetailsModal({
                   {(price * (Number.isFinite(qty) ? qty : 1)).toLocaleString("fr-FR")} FCFA
                 </span>
               </div>
-              {i === 0 && presented.valueLabel && (
+              {itemValue && (
                 <p className="mt-1 text-xs" style={{ color: "var(--text-muted)" }}>
-                  valeur: <span className="font-bold text-white">{presented.valueLabel}</span>
+                  valeur: <span className="font-bold text-white">{itemValue}</span>
                 </p>
               )}
             </div>
@@ -363,7 +368,7 @@ export default function OrderDetailsModal({
 
       {workflow === "CANCELLED" && (
         <label className="block mt-4 text-xs font-bold" style={{ color: "var(--text-muted)" }}>
-          MOTIF D'ANNULATION
+          MOTIF D&apos;ANNULATION
           <textarea
             value={cancelReason}
             onChange={e => setCancelReason(e.target.value)}

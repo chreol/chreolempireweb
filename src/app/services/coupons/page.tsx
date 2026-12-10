@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from "react";
 import Image from "next/image";
 import { track } from "@vercel/analytics";
 import { motion } from "framer-motion";
+import { Eye, EyeOff, ChevronDown } from "lucide-react";
 import { COUPON_RATES, MOMO_OPERATORS, IMAGES } from "@/lib/services";
 import WAPopover from "@/components/WAPopover";
 import RelatedServices from "@/components/RelatedServices";
@@ -68,6 +69,8 @@ export default function CouponsPage() {
   const [profileSavedToast, setProfileSavedToast] = useState(false);
   const [errors, setErrors]     = useState<Record<string, string>>({});
   const [showCalc, setShowCalc] = useState(false);
+  const [showCode, setShowCode] = useState(true);
+  const [howOpen, setHowOpen]   = useState(false);
 
   const name = nameInput ?? accountName;
   const email = emailInput ?? accountEmail;
@@ -297,23 +300,34 @@ export default function CouponsPage() {
         )}
 
         <Field label={type === "pcs" ? t("cp.code_pcs") : t("cp.code_transcash")} error={errors.code}>
-          <input
-            type={type === "transcash" ? "tel" : "text"}
-            inputMode={type === "transcash" ? "numeric" : undefined}
-            placeholder={type === "pcs" ? "XXXXXXXXXX" : "XXXX-XXXX-XXXX"}
-            value={code}
-            maxLength={type === "transcash" ? 14 : 10}
-            onChange={e => {
-              if (type === "transcash") {
-                setCode(formatTranscash(e.target.value));
-              } else {
-                setCode(e.target.value.toUpperCase());
-              }
-              setErrors(p => ({ ...p, code: "" }));
-            }}
-            className={inputCls}
-            style={errors.code ? inputErr : inputBase}
-          />
+          <div className="relative">
+            <input
+              type={!showCode ? "password" : type === "transcash" ? "tel" : "text"}
+              inputMode={type === "transcash" ? "numeric" : undefined}
+              placeholder={type === "pcs" ? "XXXXXXXXXX" : "XXXX-XXXX-XXXX"}
+              value={code}
+              maxLength={type === "transcash" ? 14 : 10}
+              onChange={e => {
+                if (type === "transcash") {
+                  setCode(formatTranscash(e.target.value));
+                } else {
+                  setCode(e.target.value.toUpperCase());
+                }
+                setErrors(p => ({ ...p, code: "" }));
+              }}
+              className={`${inputCls} pr-12 font-mono`}
+              style={errors.code ? inputErr : inputBase}
+            />
+            <button
+              type="button"
+              onClick={() => setShowCode((v) => !v)}
+              aria-label={showCode ? "Masquer le code du coupon" : "Afficher le code du coupon"}
+              title={showCode ? "Masquer le code" : "Afficher le code"}
+              className="absolute right-2 top-1/2 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-xl text-white/70 transition-colors hover:bg-white/10 hover:text-[var(--gold)] active:scale-[0.96]"
+            >
+              {showCode ? <EyeOff size={16} /> : <Eye size={16} />}
+            </button>
+          </div>
         </Field>
 
         <Field label={t("cp.beneficiary")} error={errors.name}>
@@ -421,16 +435,32 @@ export default function CouponsPage() {
         </WAPopover>
       </div>
 
-      <div className="mt-8 rounded-2xl p-5" style={{ background: "var(--bg-card)", border: "1px solid var(--border)" }}>
-        <p className="font-bold text-white text-sm mb-4">{t("cp.how_title")}</p>
-        {[t("cp.how_1"), t("cp.how_2"), t("cp.how_3"), t("cp.how_4")].map((s, i) => (
-          <div key={i} className="flex items-start gap-3 text-xs mb-3 last:mb-0" style={{ color: "var(--text-secondary)" }}>
-            <span className="w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-black shrink-0" style={{ background: "var(--gold)", color: "#0A0A0A" }}>
-              {i + 1}
-            </span>
-            {s}
+      <div className="mt-8 rounded-2xl overflow-hidden" style={{ background: "var(--bg-card)", border: "1px solid var(--border)" }}>
+        <button
+          type="button"
+          onClick={() => setHowOpen((v) => !v)}
+          aria-expanded={howOpen}
+          className="w-full flex items-center justify-between gap-3 px-5 py-4 text-left transition-colors hover:bg-white/[0.03]"
+        >
+          <span className="font-bold text-white text-sm">{t("cp.how_title")}</span>
+          <ChevronDown
+            size={18}
+            className="shrink-0 transition-transform duration-200"
+            style={{ color: "var(--gold)", transform: howOpen ? "rotate(180deg)" : "rotate(0deg)" }}
+          />
+        </button>
+        {howOpen && (
+          <div className="px-5 pb-5 pt-2" style={{ borderTop: "1px solid var(--border)" }}>
+            {[t("cp.how_1"), t("cp.how_2"), t("cp.how_3"), t("cp.how_4")].map((s, i) => (
+              <div key={i} className="flex items-start gap-3 text-xs mb-3 last:mb-0" style={{ color: "var(--text-secondary)" }}>
+                <span className="w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-black shrink-0" style={{ background: "var(--gold)", color: "#0A0A0A" }}>
+                  {i + 1}
+                </span>
+                {s}
+              </div>
+            ))}
           </div>
-        ))}
+        )}
       </div>
       <StepGuide title={t("cp.guide_title")} steps={STEPS_COUPONS} />
       <FAQ items={PAGE_FAQ} />
