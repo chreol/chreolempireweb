@@ -7,7 +7,8 @@
     "screenshot:transfer": "node scripts/screenshot-transfer-page.mjs",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "generate:feed": "node scripts/generate-merchant-feed.js"
   },
   "dependencies": {
     "@auth/supabase-adapter": "^1.11.3",
@@ -35,8 +36,5 @@
     "eslint-config-next": "16.2.6",
     "tailwindcss": "^4",
     "typescript": "^5"
-  },
-  "scripts": {
-  "generate:feed": "node scripts/generate-merchant-feed.js"
-}
+  }
 }
